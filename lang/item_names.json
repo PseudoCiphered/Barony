@@ -885,6 +885,14 @@
             "name_identified": "backpack",
             "name_unidentified": "backpack"
         },
+        "bag_of_holding": {
+            "name_identified": "bag of holding",
+            "name_unidentified": "bag of holding"
+        },
+        "spellbook_time_stop": {
+            "name_identified": "spellbook of time stop",
+            "name_unidentified": "spellbook"
+        },
         "tool_alembic": {
             "name_identified": "alembic",
             "name_unidentified": "alembic"
@@ -2734,6 +2742,15 @@
 		},
 		"spell_holy_beam": {
 			"name": "Holy Beam"
-		}
+		},
+        "spell_dark_sacrifice": {
+			"name": "Dark Sacrifice"
+		},
+        "spell_power_word_kill": {
+			"name": "Power Word Kill"
+		},
+        "spell_time_stop": {
+            "name": "Time Stop"
+        }
     }
 }
