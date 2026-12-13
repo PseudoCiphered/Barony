@@ -2503,7 +2503,11 @@ int deleteSaveGame(int gametype, int saveIndex)
 	char savefile[PATH_MAX] = "";
 	char path[PATH_MAX] = "";
 	int result = 0;
+	extern bool allowSaveDeletion;
+	if ( !allowSaveDeletion ) {
 
+		return 1;
+	}
     for (int c = 0; c < static_cast<int>(SaveFileType::SIZE_OF_TYPE); ++c)
     {
 	    if ( gametype == SINGLE )
@@ -2804,15 +2808,18 @@ void updatePlayerConductsInMainLoop()
 	}
 	if ( ItemTooltips_t::itemsJsonHashRead != ItemTooltips_t::kItemsJsonHash )
 	{
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		
+
+
+		
+
 	}
 	if ( !conductGameChallenges[CONDUCT_MODDED_NO_ACHIEVEMENTS] )
 	{
 		if ( Mods::disableSteamAchievements
 			|| (multiplayer == CLIENT && Mods::lobbyDisableSteamAchievements) )
 		{
-			conductGameChallenges[CONDUCT_MODDED_NO_ACHIEVEMENTS] = 1;
+
 		}
 	}
 	if ( !conductGameChallenges[CONDUCT_MULTIPLAYER] )
@@ -2837,8 +2844,8 @@ void updatePlayerConductsInMainLoop()
 	{
 		if ( Mods::numCurrentModsLoaded >= 0 )
 		{
-			conductGameChallenges[CONDUCT_MODDED] = 1;
-			//Mods::disableSteamAchievements = true;
+			conductGameChallenges[CONDUCT_MODDED] = 0;
+			//Mods::disableSteamAchievements = false;
 		}
 	}
 	if ( conductGameChallenges[CONDUCT_MODDED_NO_ACHIEVEMENTS]

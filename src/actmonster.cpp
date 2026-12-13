@@ -29,6 +29,7 @@
 #include "mod_tools.hpp"
 #include "ui/MainMenu.hpp"
 #include "menu.hpp"
+#include "tower.hpp"
 
 float limbs[NUMMONSTERS][30][3];
 
@@ -619,7 +620,32 @@ void ShopkeeperPlayerHostility_t::setWantedLevel(ShopkeeperPlayerHostility_t::Pl
 
 void ShopkeeperPlayerHostility_t::onShopkeeperDeath(Entity* my, Stat* myStats, Entity* attacker)
 {
-	if ( shopIsMysteriousShopkeeper(my) ) { return; }
+	if ( shopIsMysteriousShopkeeper(my) ) { 
+		const auto& itemsSet = shopkeeperMysteriousItems[ARTIFACT_ORB_RED];
+		const auto& itemsSet2 = shopkeeperMysteriousItems[ARTIFACT_ORB_BLUE];
+		const auto& itemsSet3 = shopkeeperMysteriousItems[ARTIFACT_ORB_GREEN];
+		if (!itemsSet.empty()) {
+			// 1. Get a random index between 0 and (size - 1)
+			int randomIndex = local_rng.rand() % itemsSet.size();
+			int randomIndex2 = local_rng.rand() % itemsSet2.size();
+			int randomIndex3 = local_rng.rand() % itemsSet3.size();
+
+			// 2. Move an iterator to that position
+			auto it = itemsSet.begin();
+			auto it2 = itemsSet2.begin();
+			auto it3 = itemsSet3.begin();
+			std::advance(it, randomIndex);
+			std::advance(it2, randomIndex2);
+			std::advance(it3, randomIndex3);
+			// 3. Get the value
+			int randomItem = *it;
+			int randomItem2 = *it2;
+			int randomItem3 = *it3;
+			dropItem(newItem(static_cast<ItemType>(randomItem), SERVICABLE, 0, 1, local_rng.rand(), true, &stats[clientnum]->inventory), 0);
+			dropItem(newItem(static_cast<ItemType>(randomItem2), SERVICABLE, 0, 1, local_rng.rand(), true, &stats[clientnum]->inventory), 0);
+			dropItem(newItem(static_cast<ItemType>(randomItem3), SERVICABLE, 0, 1, local_rng.rand(), true, &stats[clientnum]->inventory), 0);
+		}
+	}
 	if ( my && myStats && attacker && myStats->type == SHOPKEEPER )
 	{
 		if ( attacker->behavior == &actPlayer )
@@ -2867,7 +2893,10 @@ void actMonster(Entity* my)
 				default: break; //This should never be reached.
 			}
 		}
-
+		if ( myStats && my->monsterAllyIndex == -1 && my->monsterAllySummonRank == 0 )
+		{
+			Tower::scaleStatsForDifficulty(myStats, Tower::getDifficulty(currentlevel), currentlevel);
+		}
 		MONSTER_INIT = 2;
 		if ( myStats->type == MIMIC )
 		{

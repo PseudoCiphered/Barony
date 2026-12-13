@@ -6717,6 +6717,18 @@ void actMagicMissile(Entity* my)   //TODO: Verify this function.
 						}
 					}
 				}
+				else if ( !strcmp(element->element_internal_name, spellElement_powerWordKill.element_internal_name) )
+				{
+					Entity *caster = uidToEntity(spell->caster);
+					if ( caster )
+					{
+						if ( spellEffectPowerWordKill(*my, *element, *caster, parent) )
+						{
+							//Success
+							magicOnEntityHit(parent, my, hit.entity, hitstats, 0, 0, 0, spell ? spell->ID : SPELL_NONE);
+						}
+					}
+				}
 				else if ( !strcmp(element->element_internal_name, spellElement_acidSpray.element_internal_name) )
 				{
 					Entity* caster = uidToEntity(spell->caster);

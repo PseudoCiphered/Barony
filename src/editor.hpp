@@ -11,11 +11,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <vector>
 #include <string>
 
 #include "draw.hpp"
-
 static const unsigned int MAXWIDTH = 2000;
 static const unsigned int MAXHEIGHT = 2000;
 static const unsigned int MINWIDTH = 1;
@@ -39,13 +39,30 @@ extern int selectedTile;
 extern int tilepalette;
 extern int spritepalette;
 extern int mclick;
-extern int selectedTool; // 0: Pencil 1: Point 2: Brush 3: Select 4: Fill
+extern bool useModernEditorUI;
+extern int selectedTool; // 0: Pencil 1: Point 2: Brush 3: Select 4: Fill 5: Eraser 6: Rectangle 7: Ellipse 8: Eyedropper
+extern bool randomPaletteTexturing;
+extern int editorLeftMouseTool;  // -1 = active tool, otherwise a tool index
+extern int editorRightMouseTool; // -1 = legacy right-click behavior, otherwise a tool index
+extern bool editorHoldingSprite;
+extern int editorHeldSpriteIndex;
+extern bool shapeDragging;
+extern int shapeStartX, shapeStartY, shapeEndX, shapeEndY, shapeTool;
+extern float editorZoom;
+void editorZoomIn();
+void editorZoomOut();
+void editorZoomReset();
+void editorBeginSpritePlacement(int spriteIndex);
+void editorCancelHeldSprite();
+void editorEditSelectedSprite();
+int editorRandomPaletteTile();
 extern int allowediting; // only turned on when the mouse is over paintable screen region
 extern int openwindow, savewindow, newwindow;
 extern int slidery, slidersize;
 extern int menuDisappear;
 extern int selectedFile;
 extern std::vector<std::string> mapNames;
+void editorRefreshMapNames();
 extern std::list<std::string> modFolderNames;
 extern std::string physfs_saveDirectory;
 extern std::string physfs_openDirectory;
@@ -55,8 +72,13 @@ extern char oldfilename[128];
 extern int messagetime;
 extern char widthtext[4], heighttext[4], nametext[32], authortext[32], skyboxtext[4];
 extern int editproperty;
-extern SDL_Cursor* cursorArrow, *cursorPencil, *cursorPoint, *cursorBrush, *cursorSelect, *cursorFill;
+extern SDL_Cursor* cursorArrow, *cursorPencil, *cursorPoint, *cursorBrush, *cursorSelect, *cursorFill, *cursorEraser, *cursorRect, *cursorCircle;
 extern int* palette;
+extern int recentUsedTiles[9][9];
+extern int recentUsedTilePalette;
+extern int lockTilePalette[9];
+extern int lastPaletteTileSelected;
+void updateRecentTileList(int tile);
 
 // button definitions
 extern button_t* butX;
@@ -68,6 +90,9 @@ extern button_t* butPoint;
 extern button_t* butBrush;
 extern button_t* butSelect;
 extern button_t* butFill;
+extern button_t* butEraser;
+extern button_t* butRectangle;
+extern button_t* butEllipse;
 extern button_t* butFile;
 extern button_t* butNew;
 extern button_t* butOpen;
@@ -145,6 +170,15 @@ void makeUndo();
 void clearUndos();
 void undo();
 void redo();
+// MCP/AI edits use an independent, conflict-aware undo stream.
+void makeAIUndo();
+void finishAIUndo();
+void cancelAIUndo();
+void clearAIUndos();
+bool aiUndo(int* conflicts = nullptr);
+bool aiRedo(int* conflicts = nullptr);
+size_t aiUndoCount();
+size_t aiRedoCount();
 
 // function prototypes for buttons.c:
 void buttonExit(button_t* my);
@@ -157,6 +191,9 @@ void buttonPoint(button_t* my);
 void buttonBrush(button_t* my);
 void buttonSelect(button_t* my);
 void buttonFill(button_t* my);
+void buttonEraser(button_t* my);
+void buttonRectangle(button_t* my);
+void buttonEllipse(button_t* my);
 void buttonFile(button_t* my);
 void buttonNewConfirm(button_t* my);
 void buttonNew(button_t* my);
@@ -208,15 +245,20 @@ extern int itemSlotSelected;
 int loadItems();
 void buttonStartSingleplayer(button_t* my);
 void steamStatisticUpdate(int statisticNum, ESteamStatTypes type, int value);
-class AchievementObserver
-{
-public:
-	void updateGlobalStat(int index, int value); // dummy :<
-};
+
+ class AchievementObserver
+ {
+ public:
+ 	void updateGlobalStat(int index, int value); // dummy :<
+ };
 extern AchievementObserver achievementObserver;
+
+
 void propertyPageTextAndInput(int numProperties, int width);
 void propertyPageError(int rowIndex, int resetValue);
 void propertyPageCursorFlash(int rowSpacing);
 void reselectEntityGroup(); // selects group of entities within current selection
 #define TICKS_PER_SECOND 50
 extern view_t camera;
+extern view_t camera_vel;
+void editorReset3DCamera();

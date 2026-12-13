@@ -312,12 +312,11 @@ if( NOT WIN32 )
 	endif()
 else( NOT WIN32 )
 	# These look like mingw to me?
-	set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -pg ${OPTIMIZATION_LEVEL} -ffast-math -funroll-loops -malign-double -fstrict-aliasing -mwindows")
-	set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} ${OPTIMIZATION_LEVEL} -ffast-math -funroll-loops -malign-double -fstrict-aliasing -mwindows")
+	set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -pg ${OPTIMIZATION_LEVEL} -ffast-math -funroll-loops -malign-double -fstrict-aliasing")
+	set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} ${OPTIMIZATION_LEVEL} -ffast-math -funroll-loops -malign-double -fstrict-aliasing")
 	# We should be using Visual Studio flags...or better yet, providing an option to select which you'd prefer.
-	set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /MP")
-	set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /MP ")
-	set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /SUBSYSTEM:WINDOWS")
+	set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+	set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
   set (Windows 1)
 endif( NOT WIN32 )
 
@@ -358,6 +357,11 @@ ELSE (APPLE)
 	find_package(SDL2_net REQUIRED) # ...why the duplication?
 	find_package(SDL2_ttf REQUIRED)
 ENDIF (APPLE)
+if (WIN32)
+	find_package(GLEW REQUIRED)
+	INCLUDE_DIRECTORIES(${GLEW_INCLUDE_DIR})
+	LINK_DIRECTORIES(${GLEW_LIBRARY_DIRS})
+endif()
 find_package(PhysFS REQUIRED)
 find_package(RapidJson REQUIRED)
 INCLUDE_DIRECTORIES(${RAPID_JSON_INCLUDE_DIR})
@@ -398,6 +402,34 @@ set(IMGUI 1)
 
 find_package(Threads REQUIRED)
 if (FMOD_ENABLED)
+	set(FMOD_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/../deps/include" CACHE PATH "FMOD include directory" FORCE)
+	if (WIN32)
+		# The bundled FMOD ships a 64-bit fmod64.dll but only an MSVC import
+		# library (fmod64_vc.lib). Generate a MinGW-compatible import library
+		# at configure time from the DLL's export table.
+		set(_FMOD_DLL "${CMAKE_SOURCE_DIR}/../deps/lib/fmod64.dll")
+		set(_FMOD_DEF "${CMAKE_BINARY_DIR}/fmod64.def")
+		set(_FMOD_IMPORT_LIB "${CMAKE_BINARY_DIR}/libfmod64.dll.a")
+		find_program(FMOD_DLLTOOL_EXECUTABLE "x86_64-w64-mingw32-dlltool" "dlltool" REQUIRED)
+		find_program(FMOD_PYTHON_EXECUTABLE "python3" REQUIRED)
+		execute_process(
+			COMMAND "${FMOD_PYTHON_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/fmod64_def.py" "${_FMOD_DLL}" "${_FMOD_DEF}"
+			RESULT_VARIABLE _fmod_def_result
+		)
+		if (NOT _fmod_def_result EQUAL 0)
+			message(FATAL_ERROR "Failed to generate fmod64.def from ${_FMOD_DLL}")
+		endif()
+		execute_process(
+			COMMAND "${FMOD_DLLTOOL_EXECUTABLE}" --dllname fmod64.dll --def "${_FMOD_DEF}" --output-lib "${_FMOD_IMPORT_LIB}"
+			RESULT_VARIABLE _fmod_dlltool_result
+		)
+		if (NOT _fmod_dlltool_result EQUAL 0)
+			message(FATAL_ERROR "Failed to create MinGW import library from ${_FMOD_DLL}")
+		endif()
+		set(FMOD_LIBRARY "${_FMOD_IMPORT_LIB}" CACHE FILEPATH "FMOD library" FORCE)
+	else()
+		set(FMOD_LIBRARY "${CMAKE_SOURCE_DIR}/../deps/lib/fmod64.dll" CACHE FILEPATH "FMOD library" FORCE)
+	endif()
 	find_package(FMOD REQUIRED)
 	if (FMOD_FOUND)
 		set(FMOD 1)
@@ -466,7 +498,8 @@ if(NOT APPLE)
  	include_directories(${PNG_INCLUDE_DIR})
 endif()
 if (FMOD_FOUND)
-	include_directories(${FMOD_INCLUDE_DIR})
+  # Cross-build: do not inject host /usr/include into MinGW
+  include_directories(${FMOD_INCLUDE_DIR})
 endif()
 
 # Add the source directory
@@ -625,8 +658,10 @@ if (GAME_ENABLED)
   target_link_libraries(barony ${OPENGL_LIBRARIES})
   target_link_libraries(barony ${THREADS_LIBRARIES}) # TODO: Not sure what this is doing, since it doesn't appear to be working in Linux!
   target_link_libraries(barony -lm) # TODO: In Visual Studio, I bet this is something else, right?
-  if (NOT CMAKE_SYSTEM_NAME MATCHES "Haiku")
-	  target_link_libraries(barony -lc)
+  if (WIN32)
+	target_link_libraries(barony msvcrt)
+  elseif (NOT CMAKE_SYSTEM_NAME MATCHES "Haiku")
+	target_link_libraries(barony -lc)
   endif()
   if (FMOD_FOUND)
     target_link_libraries(barony ${FMOD_LIBRARY})
@@ -641,7 +676,8 @@ if (GAME_ENABLED)
   endif()
   # We need to link to Winsock if we're on Windows
   if(WIN32)
-	target_link_libraries(barony wsock32 ws2_32)
+	target_link_libraries(barony wsock32 ws2_32 ${GLEW_LIBRARIES})
+	target_link_libraries(barony -Wl,--whole-archive ${SDL2MAIN_LIBRARY} -Wl,--no-whole-archive ${SDL2_LIBRARY})
 	#target_link_libraries(barony -lpng -lfmodex) Mingw, not Visual Studio.
   endif()
   target_link_libraries(barony ${EXTRA_LIBS}) #Apple needs this for OpenGL to work.
@@ -736,8 +772,10 @@ if (EDITOR_ENABLED)
   target_link_libraries(${EDITOR_EXE_NAME} ${OPENGL_LIBRARIES})
   target_link_libraries(${EDITOR_EXE_NAME} ${THREADS_LIBRARIES})
   target_link_libraries(${EDITOR_EXE_NAME} -lm) # TODO: Only for Mingw?
-  if (NOT CMAKE_SYSTEM_NAME MATCHES "Haiku")
-	  target_link_libraries(${EDITOR_EXE_NAME} -lc)
+  if (WIN32)
+	target_link_libraries(${EDITOR_EXE_NAME} msvcrt)
+  elseif (NOT CMAKE_SYSTEM_NAME MATCHES "Haiku")
+	target_link_libraries(${EDITOR_EXE_NAME} -lc)
   endif()
   # We need to link to Winsock if we're on Windows
   if (FMOD_FOUND)
@@ -756,7 +794,8 @@ if (EDITOR_ENABLED)
 	endif()
   endif()
   if(WIN32)
-	target_link_libraries(${EDITOR_EXE_NAME} wsock32 ws2_32)
+	target_link_libraries(${EDITOR_EXE_NAME} wsock32 ws2_32 ${GLEW_LIBRARIES})
+	target_link_libraries(${EDITOR_EXE_NAME} -Wl,--whole-archive ${SDL2MAIN_LIBRARY} -Wl,--no-whole-archive ${SDL2_LIBRARY})
   endif()
   if (APPLE)
 	if (FMOD_ENABLED)
@@ -830,4 +869,78 @@ if (APPLE)
 #    PROPERTIES
 #    RESOURCE ${BOOK_FILES} ${IMAGE_FILES} ${ITEM_FILES} ${MAP_FILES} ${MODEL_FILES} ${MUSIC_FILES} ${SOUND_FILES}
 #  )
+endif()
+
+
+# Barony MinGW GCC compatibility: this source uses pre-C++20 u8 string semantics.
+# -fno-char8_t preserves the UTF-8 bytes while keeping u8 literals compatible
+# with the existing const char* and std::string interfaces used in MainMenu.cpp.
+if(WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/MainMenu.cpp"
+        PROPERTIES COMPILE_OPTIONS "-fno-char8_t"
+    )
+endif()
+
+# Barony MinGW explicit SDL2_net link repair (2026-11)
+# The FindSDL2_net module can populate SDL2_NET_LIBRARY in the cache without
+# that value appearing in the final target link interfaces. Set the canonical
+# MinGW paths and attach the verified import library directly after all targets
+# and their normal link dependencies have been declared.
+if(WIN32 AND MINGW)
+    set(_BARONY_MINGW_SDL2_NET_ROOT "${CMAKE_SOURCE_DIR}/../deps/SDL2_net-mingw64")
+    set(_BARONY_MINGW_SDL2_NET_IMPLIB "${_BARONY_MINGW_SDL2_NET_ROOT}/lib/libSDL2_net.dll.a")
+    set(_BARONY_MINGW_SDL2_NET_INCLUDE "${_BARONY_MINGW_SDL2_NET_ROOT}/include/SDL2")
+    if(NOT EXISTS "${_BARONY_MINGW_SDL2_NET_IMPLIB}")
+        message(FATAL_ERROR "Required MinGW SDL2_net import library missing: ${_BARONY_MINGW_SDL2_NET_IMPLIB}")
+    endif()
+    if(NOT EXISTS "${_BARONY_MINGW_SDL2_NET_INCLUDE}/SDL_net.h")
+        message(FATAL_ERROR "Required MinGW SDL2_net header missing: ${_BARONY_MINGW_SDL2_NET_INCLUDE}/SDL_net.h")
+    endif()
+
+    set(SDL2_NET_LIBRARY "${_BARONY_MINGW_SDL2_NET_IMPLIB}" CACHE FILEPATH "SDL2_net MinGW import library" FORCE)
+    set(SDL2_NET_LIBRARIES "${_BARONY_MINGW_SDL2_NET_IMPLIB}")
+    set(SDL2_NET_INCLUDE_DIR "${_BARONY_MINGW_SDL2_NET_INCLUDE}" CACHE PATH "SDL2_net MinGW include directory" FORCE)
+    set(SDL2_NET_INCLUDE_DIRS "${_BARONY_MINGW_SDL2_NET_INCLUDE}")
+
+    set(_BARONY_SDL2_NET_TARGETS)
+    if(TARGET barony)
+        list(APPEND _BARONY_SDL2_NET_TARGETS barony)
+    endif()
+    if(DEFINED EDITOR_EXE_NAME AND NOT "${EDITOR_EXE_NAME}" STREQUAL "" AND TARGET "${EDITOR_EXE_NAME}")
+        list(APPEND _BARONY_SDL2_NET_TARGETS "${EDITOR_EXE_NAME}")
+    endif()
+
+    foreach(_barony_target IN LISTS _BARONY_SDL2_NET_TARGETS)
+        get_target_property(_barony_existing_links "${_barony_target}" LINK_LIBRARIES)
+        if(NOT _barony_existing_links)
+            set(_barony_existing_links)
+        endif()
+        # Remove stale -lSDL2_net or old SDL2_net paths, then add the known-good
+        # x86_64 MinGW import library exactly once.
+        set(_barony_clean_links)
+        foreach(_barony_link IN LISTS _barony_existing_links)
+            if(NOT "${_barony_link}" MATCHES "SDL2_net")
+                list(APPEND _barony_clean_links "${_barony_link}")
+            endif()
+        endforeach()
+        list(APPEND _barony_clean_links "${_BARONY_MINGW_SDL2_NET_IMPLIB}")
+        set_property(TARGET "${_barony_target}" PROPERTY LINK_LIBRARIES "${_barony_clean_links}")
+        message(STATUS "Barony MinGW: ${_barony_target} links ${_BARONY_MINGW_SDL2_NET_IMPLIB}")
+    endforeach()
+
+    include_directories("${_BARONY_MINGW_SDL2_NET_INCLUDE}")
+endif()
+
+
+# MinGW build: compile the C++ FMOD shim (plain-C-API forwarders) into the
+# game and editor. The bundled fmod64.dll exports MSVC-mangled C++ symbols
+# that don't link against MinGW-GCC objects.
+if (WIN32 AND FMOD_FOUND AND NOT CMAKE_SYSTEM_NAME MATCHES "Haiku")
+  if (TARGET barony)
+    target_sources(barony PRIVATE "${CMAKE_SOURCE_DIR}/tools/fmod_compat.cpp")
+  endif()
+  if (TARGET ${EDITOR_EXE_NAME})
+    target_sources(${EDITOR_EXE_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/tools/fmod_compat.cpp")
+  endif()
 endif()

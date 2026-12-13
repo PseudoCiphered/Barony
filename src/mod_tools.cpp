@@ -17,13 +17,23 @@ See LICENSE for details.
 #include "scores.hpp"
 #include "ui/Field.hpp"
 #include "ui/Image.hpp"
-#ifndef EDITOR
+#include "stat.hpp"
+#include "items.hpp"
 #include "ui/MainMenu.hpp"
+#include "ui/ModCheatMenu.hpp"
+#include <algorithm>
+#include <cctype>
+#include <vector>
 #include "shops.hpp"
 #include "interface/ui.hpp"
 #include "ui/GameUI.hpp"
 #include "playfab.hpp"
-#endif
+#include "magic/magic.hpp"
+#include "monster.hpp"
+#include "tower.hpp"
+// #include "actmonster.cpp"
+
+
 #include "init.hpp"
 #include "ui/LoadingScreen.hpp"
 #include <thread>
@@ -838,7 +848,7 @@ void IRCHandler_t::handleMessage(std::string& msg)
 #endif // !NINTENDO
 
 Uint32 ItemTooltips_t::itemsJsonHashRead = 0;
-const Uint32 ItemTooltips_t::kItemsJsonHash = 2516917045;
+const Uint32 ItemTooltips_t::kItemsJsonHash = 1443175221;
 
 void ItemTooltips_t::setSpellValueIfKeyPresent(ItemTooltips_t::spellItem_t& t, rapidjson::Value::ConstMemberIterator item_itr, Uint32& hash, Uint32& hashShift, const char* key, int& toSet)
 {
@@ -8330,7 +8340,7 @@ void VideoManager_t::destroyClip()
 #define PRELOAD_VIDEO_TO_RAM
 
 #ifdef PRELOAD_VIDEO_TO_RAM
-#include <theoraplayer/MemoryDataSource.h>
+#include <MemoryDataSource.h>
 #endif
 
 void VideoManager_t::loadfile(const char* filename)
@@ -8624,6 +8634,11 @@ bool ImGui_t::queueInit = false;
 bool ImGui_t::queueDeinit = false;
 bool ImGui_t::show_demo_window = false;
 bool ImGui_t::disablePlayerControl = false;
+bool ImGui_t::showStats = false;
+bool ImGui_t::showDifficulty = false;
+bool ImGui_t::showDifficultySimulator = false;
+bool ImGui_t::showDifficultyCurveSection = false;
+bool ImGui_t::appraised = true;
 SDL_Rect ImGui_t::debugRect{ 0, 0, 0, 0 };
 
 void ImGui_t::init()
@@ -8707,25 +8722,47 @@ void ImGui_t::update()
 		const ImGuiViewport* main_viewport = ImGui::GetMainViewport();
 		ImGui::SetNextWindowPos(ImVec2(main_viewport->WorkPos.x + 200, main_viewport->WorkPos.y + 20), ImGuiCond_FirstUseEver);
 
-		ImGui::Begin("Dev Menu");
+		ImGui::Begin("Cheat Menu");
 
 		if ( ImGui::Button("Close Menu") )
 		{
 			queueDeinit = true;
 		}
-		ImGui::Checkbox("Demo Window", &ImGui_t::show_demo_window);      // Edit bools storing our window open/close state
+		ImGui::Separator();
+		toggleButton("Show Stat Window", showStats, ImGui_t::toggleStats);
+		ImGui::Separator();
+		toggleButton("Show Difficulty Window", showDifficulty, ImGui_t::toggleDifficulty);
+		ImGui::Separator();
+		toggleButton("Show Difficulty Simulator", showDifficultySimulator, ImGui_t::toggleDifficultySimulator);
+		ImGui::Separator();
+		toggleButton("Show Difficulty Curve Selector", showDifficultyCurveSection, ImGui_t::toggleDifficultyCurveSection);
+		// ImGui::Checkbox("Demo Window", &ImGui_t::show_demo_window);      // Edit bools storing our window open/close state
 		ImGui::Checkbox("Disable Player Control", &ImGui_t::disablePlayerControl);
 
-		ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
-
-		ImGui::SliderInt("debug x", &debugRect.x, -300, 300);
-		ImGui::SliderInt("debug y", &debugRect.y, -300, 300);
-		ImGui::SliderInt("debug w", &debugRect.w, -300, 300);
-		ImGui::SliderInt("debug h", &debugRect.h, -300, 300);
 
 		lastWindowSize = ImGui::GetWindowSize();
 		lastWindowPos = ImGui::GetWindowPos();
 		ImGui::End();
+		if (showStats)
+		{
+			ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Once);
+			ImGui_t::showStatMenu();
+		}
+		if (showDifficulty)
+		{
+			ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Once);
+			ImGui_t::showDifficultyMenu();
+		}
+		if (showDifficultySimulator)
+		{
+			ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Once);
+			ImGui_t::showDifficultySimulatorMenu();
+		}
+		if (showDifficultyCurveSection)
+		{
+			ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Once);
+			ImGui_t::showDifficultyCurveSectionMenu();
+		}
 	}
 
 	{
@@ -8733,8 +8770,9 @@ void ImGui_t::update()
 		ImGui::SetNextWindowPos(ImVec2(main_viewport->WorkPos.x + lastWindowPos.x, 
 			main_viewport->WorkPos.y + lastWindowPos.y + 140), 
 			ImGuiCond_FirstUseEver);
-		ImGui_t::showConsoleCommands();
-		ImGui_t::showHUDTimers();
+		ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Once);
+		ImGui_t::showCheatMenu();
+		// ImGui_t::showHUDTimers();
 	}
 }
 
@@ -8750,6 +8788,40 @@ void ImGui_t::buttonConsoleCommandHighlight(const char* cmd, bool flag)
 	ImGui::PopStyleColor(3);
 }
 
+void ImGui_t::toggleButton(const char* name, bool flag, void (*callback)())
+{
+    flag ? ImGui::PushStyleColor(ImGuiCol_Button, colorOn) : ImGui::PushStyleColor(ImGuiCol_Button, colorBtnDefault);
+    flag ? ImGui::PushStyleColor(ImGuiCol_ButtonActive, colorOnActive) : ImGui::PushStyleColor(ImGuiCol_ButtonActive, colorBtnDefaultActive);
+    flag ? ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colorOnHovered) : ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colorBtnDefaultHovered);
+
+    if (ImGui::Button(name))
+    {
+        callback();
+    }
+
+    ImGui::PopStyleColor(3);
+}
+
+void ImGui_t::toggleStats()
+{
+    showStats = !showStats;
+}
+void ImGui_t::toggleDifficulty()
+{
+    showDifficulty = !showDifficulty;
+}
+void ImGui_t::toggleDifficultySimulator()
+{
+    showDifficultySimulator = !showDifficultySimulator;
+}
+void ImGui_t::toggleDifficultyCurveSection()
+{
+    showDifficultyCurveSection = !showDifficultyCurveSection;
+}
+void ImGui_t::toggleAppraised()
+{
+    appraised = !appraised;
+}
 struct ImGuiHUDTimers_t
 {
 	std::string sliderName;
@@ -8870,441 +8942,1356 @@ void ImGui_t::showHUDTimers()
 	}
 	ImGui::End();
 }
-
-void ImGui_t::showConsoleCommands()
-{
-	int ids = 0;
-
-	ImGui::Begin("Console Commands", nullptr);
-
-	if ( ImGui::Button("/nextlevel") )
+//
+//void ImGui_t::showConsoleCommands()
+//{
+//	int ids = 0;
+//
+//	ImGui::Begin("Console Commands", nullptr);
+//
+//	if ( ImGui::Button("/nextlevel") )
+//	{
+//		consoleCommand("/nextlevel");
+//	}
+//	ImGui::SameLine();
+//	buttonConsoleCommandHighlight("/god", godmode);
+//	ImGui::SameLine();
+//	buttonConsoleCommandHighlight("/entityfreeze", gameloopFreezeEntities);
+//
+//	buttonConsoleCommandHighlight("/disable_controller_reconnect true", false);
+//	buttonConsoleCommandHighlight("/splitscreen", splitscreen);
+//	buttonConsoleCommandHighlight("/culling_max_walls 1", false);
+//	buttonConsoleCommandHighlight("/culling_max_walls 2", false);
+//
+//	static int jumpLevel = 0;
+//	if ( ImGui::Button("/jumplevel") )
+//	{
+//		std::string cmd = "/jumplevel ";
+//		char num[32];
+//		snprintf(num, sizeof(num), "%d", jumpLevel);
+//		cmd += num;
+//		consoleCommand(cmd.c_str());
+//		jumpLevel = 0;
+//	}
+//	ImGui::SameLine();
+//	if ( ImGui::ArrowButton("jumplvl--", ImGuiDir_::ImGuiDir_Left) )
+//	{
+//		jumpLevel -= 5;
+//	}
+//	ImGui::SameLine();
+//	if ( ImGui::ArrowButton("jumplvl-", ImGuiDir_::ImGuiDir_Left) )
+//	{
+//		jumpLevel--;
+//	}
+//	ImGui::SameLine();
+//	ImGui::Text("%d", jumpLevel);
+//	ImGui::SameLine();
+//	if ( ImGui::ArrowButton("jumplvl+", ImGuiDir_::ImGuiDir_Right) )
+//	{
+//		jumpLevel++;
+//	}
+//	ImGui::SameLine();
+//	if ( ImGui::ArrowButton("jumplvl++", ImGuiDir_::ImGuiDir_Right) )
+//	{
+//		jumpLevel += 5;
+//	}
+//
+//	// static int currentItem = 0;
+//	// if ( ImGui::Button("/spawnitem") )
+//	// {
+//	// 	std::string cmd = "/spawnitem ";
+//	// 	cmd += items[std::max(0, std::min(currentItem, NUMITEMS - 1))].getIdentifiedName();
+//	// 	consoleCommand(cmd.c_str());
+//	// }
+//	// ImGui::SameLine();
+//	// const char* combo_preview_value = items[currentItem].getIdentifiedName();
+//	// if ( ImGui::BeginCombo("items", combo_preview_value) )
+//	// {
+//	// 	for ( int n = 0; n < IM_ARRAYSIZE(items); n++ )
+//	// 	{
+//	// 		const bool is_selected = (currentItem == n);
+//	// 		if ( ImGui::Selectable(items[n].getIdentifiedName(), is_selected) )
+//	// 			currentItem = n;
+//
+//	// 		// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
+//	// 		if ( is_selected )
+//	// 			ImGui::SetItemDefaultFocus();
+//	// 	}
+//	// 	ImGui::EndCombo();
+//	// }
+//
+//	static int currentItem2 = 0;
+//	const char* statuses[] = { "Broken", "Decrepit", "Worn", "Servicable", "Excellent" };
+//	const char* beatitudes[] = { "-5", "-4", "-3", "-2","-1", "0", "1", "2", "3", "4", "5", "80" };
+//	static int spawnItemBeatitudeIndex = 5;
+//	static int spawnItemStatusIndex = EXCELLENT;
+//	if ( ImGui::Button("Spawn Item") )
+//	{
+//
+//		dropItem(newItem(static_cast<ItemType>(currentItem2), static_cast<Status>(spawnItemStatusIndex), spawnItemBeatitudeIndex - 5, 1, local_rng.rand(), true, &stats[clientnum]->inventory), 0);
+//	}
+//	ImGui::SameLine();
+//	const char* combo_preview_value2 = items[currentItem2].getIdentifiedName();
+//	if ( ImGui::BeginCombo("items2", combo_preview_value) )
+//	{
+//		for ( int n = 0; n < IM_ARRAYSIZE(items); n++ )
+//		{
+//			const bool is_selected = (currentItem2 == n);
+//			if ( ImGui::Selectable(items[n].getIdentifiedName(), is_selected) )
+//				currentItem2 = n;
+//
+//			// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
+//			if ( is_selected )
+//				ImGui::SetItemDefaultFocus();
+//		}
+//		ImGui::EndCombo();
+//	}
+//
+//	const float windowWidth = ImGui::GetWindowWidth();
+//	ImGui::SetNextItemWidth(windowWidth * .25);
+//	ImGui::Combo("Blessing", &spawnItemBeatitudeIndex, beatitudes, IM_ARRAYSIZE(beatitudes));
+//	ImGui::SetNextItemWidth(windowWidth * .25);
+//	ImGui::Combo("Status", &spawnItemStatusIndex, statuses, IM_ARRAYSIZE(statuses));
+//
+//	ImGui::Separator();
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t9GUI - DebugStats.t8Status).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("GUI ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT6 - DebugStats.drawWorldT1).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom1", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples1", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Draw ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t6Messages - DebugStats.t5MainDraw).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom3", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples3", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("doFrames() ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT4 - DebugStats.drawWorldT3).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom3", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples3", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Raycast ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT5 - DebugStats.drawWorldT4).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom4", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples4", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Draw world ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT6 - DebugStats.drawWorldT5).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom5", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples5", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Draw entities ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = -1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t4Music - DebugStats.t3SteamCallbacks).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom6", &plotYZoom, 1, 144);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples6", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Frame Time ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	// {
+//	// 	float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT3 - DebugStats.drawWorldT2).count();
+//	// 	static int plotIndex = 0;
+//	// 	static float plotValues[1000] = { 0.f };
+//
+//	// 	static float plotYZoom = 10.f;
+//	// 	static int plotSamples = 50;
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderFloat("Y Zoom2", &plotYZoom, 1, 20);
+//
+//	// 	ImGui::SameLine();
+//	// 	ImGui::SetNextItemWidth(windowWidth * .25);
+//	// 	ImGui::SliderInt("Samples2", &plotSamples, 50, 1000);
+//
+//	// 	plotValues[plotIndex] = milliseconds;
+//	// 	++plotIndex;
+//	// 	if ( plotIndex >= plotSamples )
+//	// 	{
+//	// 		plotIndex = 0;
+//	// 	}
+//
+//	// 	float average = 0.0f;
+//	// 	int usefulSamples = plotSamples;
+//	// 	for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+//	// 	{
+//	// 		if ( plotValues[n] == 0.f )
+//	// 		{
+//	// 			--usefulSamples;
+//	// 		}
+//	// 		average += plotValues[n];
+//	// 	}
+//	// 	average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+//
+//	// 	char overlay[32];
+//	// 	sprintf(overlay, "avg %.5fms", average);
+//
+//	// 	ImGui::PlotLines("Occlusion ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+//	// }
+//
+//	ImGui::End();
+//}
+void ImGui_t::showDifficultySimulatorMenu() {
+	if (!showDifficultySimulator)
+		return;
+ 
+	ImGui::Begin("Difficulty Simulator", nullptr);
+	const float windowWidth = ImGui::GetWindowWidth();
+ 
+	// ---------------------------------------------------------------
+	// Monster selection - reuses the same name/id lists as the
+	// Summon Monster dropdown in showCheatMenu().
+	// ---------------------------------------------------------------
+	const auto& monster_preview = ModCheatCommands::getMonsterNames();
+	const auto& monster_ids = ModCheatCommands::getMonsterIDS();
+	static int currentMonster = 0;
+ 
+	const char* currentMonsterName =
+		(currentMonster >= 0 && currentMonster < (int)monster_preview.size())
+			? monster_preview[currentMonster].c_str()
+			: "Unknown";
+ 
+	if (ImGui::BeginCombo("Monster", currentMonsterName))
 	{
-		consoleCommand("/nextlevel");
-	}
-	ImGui::SameLine();
-	buttonConsoleCommandHighlight("/god", godmode);
-	ImGui::SameLine();
-	buttonConsoleCommandHighlight("/entityfreeze", gameloopFreezeEntities);
-
-	buttonConsoleCommandHighlight("/disable_controller_reconnect true", false);
-	buttonConsoleCommandHighlight("/splitscreen", splitscreen);
-	buttonConsoleCommandHighlight("/culling_max_walls 1", false);
-	buttonConsoleCommandHighlight("/culling_max_walls 2", false);
-
-	static int jumpLevel = 0;
-	if ( ImGui::Button("/jumplevel") )
-	{
-		std::string cmd = "/jumplevel ";
-		char num[32];
-		snprintf(num, sizeof(num), "%d", jumpLevel);
-		cmd += num;
-		consoleCommand(cmd.c_str());
-		jumpLevel = 0;
-	}
-	ImGui::SameLine();
-	if ( ImGui::ArrowButton("jumplvl--", ImGuiDir_::ImGuiDir_Left) )
-	{
-		jumpLevel -= 5;
-	}
-	ImGui::SameLine();
-	if ( ImGui::ArrowButton("jumplvl-", ImGuiDir_::ImGuiDir_Left) )
-	{
-		jumpLevel--;
-	}
-	ImGui::SameLine();
-	ImGui::Text("%d", jumpLevel);
-	ImGui::SameLine();
-	if ( ImGui::ArrowButton("jumplvl+", ImGuiDir_::ImGuiDir_Right) )
-	{
-		jumpLevel++;
-	}
-	ImGui::SameLine();
-	if ( ImGui::ArrowButton("jumplvl++", ImGuiDir_::ImGuiDir_Right) )
-	{
-		jumpLevel += 5;
-	}
-
-	static int currentItem = 0;
-	if ( ImGui::Button("/spawnitem") )
-	{
-		std::string cmd = "/spawnitem ";
-		cmd += items[std::max(0, std::min(currentItem, NUMITEMS - 1))].getIdentifiedName();
-		consoleCommand(cmd.c_str());
-	}
-	ImGui::SameLine();
-	const char* combo_preview_value = items[currentItem].getIdentifiedName();
-	if ( ImGui::BeginCombo("items", combo_preview_value) )
-	{
-		for ( int n = 0; n < IM_ARRAYSIZE(items); n++ )
+		for (int n = 0; n < (int)monster_preview.size(); n++)
 		{
-			const bool is_selected = (currentItem == n);
-			if ( ImGui::Selectable(items[n].getIdentifiedName(), is_selected) )
-				currentItem = n;
-
-			// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
-			if ( is_selected )
+			const bool is_selected = (currentMonster == n);
+			if (ImGui::Selectable(monster_preview[n].c_str(), is_selected))
+				currentMonster = n;
+			if (is_selected)
 				ImGui::SetItemDefaultFocus();
 		}
 		ImGui::EndCombo();
 	}
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Simulation inputs
+	// ---------------------------------------------------------------
+	static float simPower = 15.0f;
+	static int simFloor = 1;
+	static int simPartySize = 1;
+	static bool overrideDifficulty = false;
+	static float simDifficultyOverride = 1.0f;
+ 
+	if (ImGui::Button("Pull From My Character")) {
+		if (players[clientnum] && players[clientnum]->entity) {
+			Stat* myStats = players[clientnum]->entity->getStats();
+			if (myStats) {
+				simPower = static_cast<float>(Tower::getPower(myStats));
+			}
+		}
+		simFloor = currentlevel;
+	}
+ 
+	ImGui::SetNextItemWidth(windowWidth * 0.5f);
+	ImGui::InputFloat("Player Power", &simPower, 0.5f, 1.0f);
+ 
+	ImGui::SetNextItemWidth(windowWidth * 0.5f);
+	ImGui::InputInt("Floor", &simFloor, 1, 5);
+	if (simFloor < 0) { simFloor = 0; }
+ 
+	ImGui::SetNextItemWidth(windowWidth * 0.5f);
+	ImGui::InputInt("Party Size", &simPartySize, 1, 1);
+	if (simPartySize < 1) { simPartySize = 1; }
+	if (simPartySize > MAXPLAYERS) { simPartySize = MAXPLAYERS; }
+ 
+	ImGui::Checkbox("Override difficulty directly", &overrideDifficulty);
+	if (overrideDifficulty) {
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(windowWidth * 0.3f);
+		ImGui::InputFloat("##DifficultyOverride", &simDifficultyOverride, 0.05f, 0.1f);
+	}
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Compute difficulty (either derived from power+floor+party, or
+	// a direct override so power->difficulty and difficulty->stats
+	// bugs can be isolated from each other).
+	// ---------------------------------------------------------------
+	real_t simDifficulty;
+	if (overrideDifficulty) {
+		simDifficulty = static_cast<real_t>(simDifficultyOverride);
+	}
+	else {
+		// Mirror Tower::getDifficulty()'s party math using a single
+		// hypothetical power value repeated across simPartySize
+		// players, rather than reading live connected players - this
+		// lets you test party-size effects on a hypothetical group,
+		// not just your actual current session.
+		real_t power = static_cast<real_t>(simPower);
+		real_t mean = power; // all hypothetical members equal
+		real_t best = power;
+		real_t party = mean + Tower::PARTY_CARRY_BIAS * (best - mean); // = mean here, kept for clarity
+		party *= 1.0 + Tower::PARTY_SIZE_SCALING * (simPartySize - 1);
+ 
+		simDifficulty = std::pow(party / Tower::DIFFICULTY_BASELINE, Tower::POWER_EXPONENT)
+			* std::pow(Tower::DEPTH_EXPONENT, static_cast<real_t>(simFloor));
+		simDifficulty = std::max(Tower::MIN_DIFFICULTY, simDifficulty);
+	}
+ 
+	ImGui::Text("Computed difficulty: %.3f", static_cast<float>(simDifficulty));
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Build base stats (unscaled) and scaled stats side by side,
+	// without spawning an entity.
+	// ---------------------------------------------------------------
+	if (currentMonster >= 0 && currentMonster < (int)monster_ids.size()) {
+		Stat baseStats(0);
+		setDefaultMonsterStats(&baseStats, 1000 + monster_ids[currentMonster]);
+ 
+		Stat scaledStats = baseStats; // copy before scaling in place
+		Tower::scaleStatsForDifficulty(&scaledStats, simDifficulty, simFloor);
 
-	static int currentItem2 = 0;
-	const char* statuses[] = { "Broken", "Decrepit", "Worn", "Servicable", "Excellent" };
-	const char* beatitudes[] = { "-5", "-4", "-3", "-2","-1", "0", "1", "2", "3", "4", "5" };
-	static int spawnItemBeatitudeIndex = 5;
-	static int spawnItemStatusIndex = EXCELLENT;
-	if ( ImGui::Button("/spawnitem2") )
-	{
-		std::string cmd = "/spawnitem2 ";
-		char num[32];
-		snprintf(num, sizeof(num), "%d", spawnItemBeatitudeIndex - 5);
-		cmd += num;
-		cmd += " ";
-		snprintf(num, sizeof(num), "%d", spawnItemStatusIndex);
-		cmd += num;
-		cmd += " ";
-		cmd += items[std::max(0, std::min(currentItem, NUMITEMS - 1))].getIdentifiedName();
-		consoleCommand(cmd.c_str());
+		// Where this monster sits relative to the reference skeleton, and
+		// the multiplier it actually receives (vs. the raw party difficulty
+		// above, which is what a skeleton gets). Computed from baseStats,
+		// i.e. the unscaled block, exactly as the live spawn path sees it.
+		{
+			const real_t monPower = Tower::getMonsterPower(&baseStats);
+			const real_t monTier = Tower::getMonsterTier(&baseStats);
+			const real_t monScale = Tower::getMonsterScale(&baseStats, simDifficulty, simFloor);
+			ImGui::Text("Monster power: %.2f  (reference skeleton: %.2f)",
+				static_cast<float>(monPower), static_cast<float>(Tower::getMonsterReferencePower()));
+			ImGui::Text("Tier: %.2fx skeleton", static_cast<float>(monTier));
+			ImGui::Text("Multiplier applied to this monster: %.3f  (party difficulty %.3f)",
+				static_cast<float>(monScale), static_cast<float>(simDifficulty));
+			ImGui::Separator();
+		}
+ 
+		ImGui::Text("%-18s %10s %10s %10s", "Stat", "Base", "Scaled", "Delta");
+		ImGui::Separator();
+ 
+		auto row = [&](const char* label, int baseVal, int scaledVal, bool scaledByDesign) {
+			int delta = scaledVal - baseVal;
+			float pct = (baseVal != 0) ? (100.0f * delta / (float)baseVal) : 0.0f;
+			if (scaledByDesign) {
+				ImGui::Text("%-18s %10d %10d %+9d (%.0f%%)", label, baseVal, scaledVal, delta, pct);
+			}
+			else {
+				ImGui::TextDisabled("%-18s %10d %10s %10s", label, baseVal, "-", "(not scaled)");
+			}
+		};
+ 
+		row("MAXHP", baseStats.MAXHP, scaledStats.MAXHP, true);
+		row("HP", baseStats.HP, scaledStats.HP, true);
+		row("STR", baseStats.STR, scaledStats.STR, true);
+		row("DEX", baseStats.DEX, scaledStats.DEX, true);
+		row("CON", baseStats.CON, scaledStats.CON, true);
+		row("INT", baseStats.INT, scaledStats.INT, false);
+		row("PER", baseStats.PER, scaledStats.PER, false);
+		row("CHR", baseStats.CHR, scaledStats.CHR, false);
+		row("LVL", baseStats.LVL, scaledStats.LVL, false);
+		row("GOLD", baseStats.GOLD, scaledStats.GOLD, false);
+ 
+		ImGui::Separator();
+		ImGui::Text("Top proficiencies (base -> scaled, clamped 100)");
+ 
+		// Show the monster's highest-ranked proficiencies, since those
+		// are what profScore weights most heavily in getPower() - not
+		// relevant to scaleStatsForDifficulty directly, but useful
+		// context for why a monster's power/difficulty came out as it
+		// did if this simulator is later extended to show getPower()
+		// for the monster itself (see brainstorm note below).
+		struct ProfPair { int index; int base; int scaled; };
+		std::vector<ProfPair> profs;
+		for (int i = 0; i < NUMPROFICIENCIES; ++i) {
+			int b = baseStats.getProficiency(i);
+			if (b > 0) {
+				profs.push_back({ i, b, scaledStats.getProficiency(i) });
+			}
+		}
+		std::sort(profs.begin(), profs.end(), [](const ProfPair& a, const ProfPair& b2) {
+			return a.base > b2.base;
+		});
+		int shown = 0;
+		for (auto& p : profs) {
+			if (shown++ >= 5) break; // cap the list, don't dump all 16
+			ImGui::Text("  prof[%d]: %d -> %d", p.index, p.base, p.scaled);
+		}
+		if (profs.empty()) {
+			ImGui::TextDisabled("  (no proficiencies set)");
+		}
+ 
+		// ---------------------------------------------------------------
+		// Sanity check - flag obviously broken output so a formula bug
+		// (like the earlier va_args mismatch producing -1758891369) is
+		// visible immediately instead of requiring manual inspection.
+		// ---------------------------------------------------------------
+		ImGui::Separator();
+		bool insane = false;
+		if (scaledStats.MAXHP <= 0 || scaledStats.MAXHP > baseStats.MAXHP * 50) {
+			ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1),
+				"WARNING: scaled MAXHP (%d) looks out of range vs base (%d).",
+				scaledStats.MAXHP, baseStats.MAXHP);
+			insane = true;
+		}
+		if (simDifficulty <= 0.0 || simDifficulty > 1000.0) {
+			ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1),
+				"WARNING: computed difficulty (%.2f) looks out of range.",
+				static_cast<float>(simDifficulty));
+			insane = true;
+		}
+		if (!insane) {
+			ImGui::TextColored(ImVec4(0.4f, 1, 0.4f, 1), "Values look sane.");
+		}
+	}
+	else {
+		ImGui::TextDisabled("No monster selected.");
+	}
+ 
+	ImGui::End();
+}
+void ImGui_t::showDifficultyCurveSectionMenu() {
+	ImGui::Begin("Difficulty Curves", nullptr);
+	const float windowWidth = ImGui::GetWindowWidth();
+ 
+	// ---------------------------------------------------------------
+	// Auto-collect control
+	// ---------------------------------------------------------------
+	bool autoCollect = Tower::autoCollectEnabled;
+	if (ImGui::Checkbox("Auto-collect while playing", &autoCollect)) {
+		Tower::autoCollectEnabled = autoCollect;
 	}
 	ImGui::SameLine();
-	const char* combo_preview_value2 = items[currentItem2].getIdentifiedName();
-	if ( ImGui::BeginCombo("items2", combo_preview_value) )
+	if (ImGui::Button("Clear Auto-Collected")) {
+		Tower::clearAutoCollectedCurve();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Clear All")) {
+		Tower::playerPowerCurve.clear();
+	}
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Manual point entry
+	// ---------------------------------------------------------------
+	static int manualFloor = 1;
+	static float manualPower = 15.0f;
+	ImGui::SetNextItemWidth(windowWidth * 0.3f);
+	ImGui::InputInt("Floor##manual", &manualFloor, 1, 1);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(windowWidth * 0.3f);
+	ImGui::InputFloat("Power##manual", &manualPower, 0.5f, 1.0f);
+	ImGui::SameLine();
+	if (ImGui::Button("Add Point")) {
+		Tower::playerPowerCurve.push_back({ manualFloor, manualPower, false });
+	}
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Bin samples by floor (average duplicates) into fixed arrays
+	// PlotLines can consume. MAX_FLOOR_BINS caps how deep the graph
+	// can display; raise if you're testing very deep floors.
+	// ---------------------------------------------------------------
+	static const int MAX_FLOOR_BINS = 100;
+	static float playerCurveBinned[MAX_FLOOR_BINS];
+	static float monsterCurveBinned[MAX_FLOOR_BINS];
+	static float difficultyCurveBinned[MAX_FLOOR_BINS];
+	static float monsterScaleBinned[MAX_FLOOR_BINS];
+	int highestFloor = 0;
+ 
 	{
-		for ( int n = 0; n < IM_ARRAYSIZE(items); n++ )
+		float sums[MAX_FLOOR_BINS] = { 0 };
+		int counts[MAX_FLOOR_BINS] = { 0 };
+ 
+		for (const auto& pt : Tower::playerPowerCurve) {
+			if (pt.floor >= 0 && pt.floor < MAX_FLOOR_BINS) {
+				sums[pt.floor] += pt.power;
+				counts[pt.floor]++;
+				highestFloor = std::max(highestFloor, pt.floor);
+			}
+		}
+ 
+		// Forward-fill empty bins from the last known value so the line
+		// doesn't collapse to zero between sparse samples - zero would
+		// misleadingly read as "power crashed to nothing" rather than
+		// "no data yet for this floor."
+		float lastKnown = 0.0f;
+		for (int f = 0; f < MAX_FLOOR_BINS; ++f) {
+			if (counts[f] > 0) {
+				playerCurveBinned[f] = sums[f] / counts[f];
+				lastKnown = playerCurveBinned[f];
+			}
+			else {
+				playerCurveBinned[f] = lastKnown;
+			}
+ 
+			// Difficulty curve is a pure function of the tuning constants,
+			// so it's always computable, not just at sampled floors.
+			real_t d = std::pow(static_cast<real_t>(lastKnown) / Tower::DIFFICULTY_BASELINE, Tower::POWER_EXPONENT)
+				* std::pow(Tower::DEPTH_EXPONENT, static_cast<real_t>(f));
+			d = std::max(Tower::MIN_DIFFICULTY, d);
+			difficultyCurveBinned[f] = static_cast<float>(d);
+		}
+	}
+ 
+	int plotCount = std::min(highestFloor + 5, MAX_FLOOR_BINS); // small lookahead past last sample
+ 
+	// ---------------------------------------------------------------
+	// Monster power curve, derived (not sampled): for the selected
+	// monster type, at each floor's difficulty, what would its power be
+	// after scaling? This directly answers "how do players and monsters
+	// stack up" rather than requiring you to summon monsters at every
+	// floor to sample it.
+	// ---------------------------------------------------------------
+	const auto& monster_preview = ModCheatCommands::getMonsterNames();
+	const auto& monster_ids = ModCheatCommands::getMonsterIDS();
+	static int curveMonster = 0;
+ 
+	const char* curveMonsterName =
+		(curveMonster >= 0 && curveMonster < (int)monster_preview.size())
+			? monster_preview[curveMonster].c_str()
+			: "Unknown";
+ 
+	if (ImGui::BeginCombo("Monster for curve", curveMonsterName)) {
+		for (int n = 0; n < (int)monster_preview.size(); n++) {
+			const bool is_selected = (curveMonster == n);
+			if (ImGui::Selectable(monster_preview[n].c_str(), is_selected))
+				curveMonster = n;
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+		}
+		ImGui::EndCombo();
+	}
+ 
+	if (curveMonster >= 0 && curveMonster < (int)monster_ids.size()) {
+		for (int f = 0; f < plotCount; ++f) {
+			Stat baseStats(0);
+			setDefaultMonsterStats(&baseStats, 1000 + monster_ids[curveMonster]);
+			// Multiplier is read off the unscaled block, then applied.
+			monsterScaleBinned[f] = static_cast<float>(Tower::getMonsterScale(&baseStats, difficultyCurveBinned[f], f));
+			Tower::scaleStatsForDifficulty(&baseStats, difficultyCurveBinned[f], f);
+			// getMonsterPower (stat-block only, no equipment) is the same
+			// measure the tier is built from, so this curve shows what the
+			// scaling actually did to the quantity it reasons about.
+			monsterCurveBinned[f] = static_cast<float>(Tower::getMonsterPower(&baseStats));
+		}
+	}
+	else {
+		for (int f = 0; f < plotCount; ++f) { monsterCurveBinned[f] = 0.0f; monsterScaleBinned[f] = 0.0f; }
+	}
+ 
+	ImGui::Separator();
+ 
+	// ---------------------------------------------------------------
+	// Three stacked graphs. Plain ImGui::PlotLines can't overlay
+	// multiple series on one axis, so these are shown separately but
+	// share the same x-domain (floor 0..plotCount) for visual comparison.
+	// ---------------------------------------------------------------
+	char overlay[64];
+ 
+	snprintf(overlay, sizeof(overlay), "Player Power (floor 0-%d)", plotCount - 1);
+	ImGui::PlotLines("##PlayerPowerCurve", playerCurveBinned, plotCount, 0, overlay, 0.0f, FLT_MAX, ImVec2(windowWidth * 0.9f, 100.0f));
+ 
+	snprintf(overlay, sizeof(overlay), "Monster Power: %s (floor 0-%d)", curveMonsterName, plotCount - 1);
+	ImGui::PlotLines("##MonsterPowerCurve", monsterCurveBinned, plotCount, 0, overlay, 0.0f, FLT_MAX, ImVec2(windowWidth * 0.9f, 100.0f));
+ 
+	snprintf(overlay, sizeof(overlay), "Multiplier: %s (floor 0-%d)", curveMonsterName, plotCount - 1);
+	ImGui::PlotLines("##MonsterScaleCurve", monsterScaleBinned, plotCount, 0, overlay, 0.0f, FLT_MAX, ImVec2(windowWidth * 0.9f, 100.0f));
+ 
+	snprintf(overlay, sizeof(overlay), "Party Difficulty (floor 0-%d)", plotCount - 1);
+	ImGui::PlotLines("##DifficultyCurve", difficultyCurveBinned, plotCount, 0, overlay, 0.0f, FLT_MAX, ImVec2(windowWidth * 0.9f, 100.0f));
+ 
+	ImGui::Separator();
+	ImGui::Text("%d player-power samples collected (%d auto, %d manual)",
+		(int)Tower::playerPowerCurve.size(),
+		(int)std::count_if(Tower::playerPowerCurve.begin(), Tower::playerPowerCurve.end(),
+			[](const Tower::CurvePoint& p) { return p.autoCollected; }),
+		(int)std::count_if(Tower::playerPowerCurve.begin(), Tower::playerPowerCurve.end(),
+			[](const Tower::CurvePoint& p) { return !p.autoCollected; })
+	);
+ 
+	ImGui::End();
+}
+void ImGui_t::showDifficultyMenu() {
+	if (!showDifficulty)
+		return;
+ 
+	ImGui::Begin("Difficulty Tuning", nullptr);
+	const float windowWidth = ImGui::GetWindowWidth();
+ 
+	ImGui::Text("Tower::getPower() / getDifficulty() constants");
+	ImGui::Separator();
+ 
+	// Widths are cast to float for ImGui regardless of what real_t is
+	// (float or double) - InputFloat takes a float* internally, so we
+	// stage each value in a local float and write back through the cast
+	// on change. This avoids assuming real_t's exact type here.
+ 
+	static float baseline = static_cast<float>(Tower::DIFFICULTY_BASELINE);
+	if (ImGui::InputFloat("Difficulty Baseline", &baseline, 0.5f, 1.0f)) {
+		Tower::DIFFICULTY_BASELINE = static_cast<real_t>(baseline);
+	}
+ 
+	static float profToStat = static_cast<float>(Tower::PROF_TO_STAT);
+	if (ImGui::InputFloat("Prof -> Stat", &profToStat, 0.01f, 0.05f)) {
+		Tower::PROF_TO_STAT = static_cast<real_t>(profToStat);
+	}
+ 
+	static float levelWeight = static_cast<float>(Tower::LEVEL_WEIGHT);
+	if (ImGui::InputFloat("Level Weight", &levelWeight, 0.1f, 0.5f)) {
+		Tower::LEVEL_WEIGHT = static_cast<real_t>(levelWeight);
+	}
+ 
+	static float maxhpWeight = static_cast<float>(Tower::MAXHP_WEIGHT);
+	if (ImGui::InputFloat("MaxHP Weight", &maxhpWeight, 0.01f, 0.05f)) {
+		Tower::MAXHP_WEIGHT = static_cast<real_t>(maxhpWeight);
+	}
+ 
+	ImGui::Separator();
+ 
+	static float powerExponent = static_cast<float>(Tower::POWER_EXPONENT);
+	if (ImGui::InputFloat("Power Exponent", &powerExponent, 0.01f, 0.05f)) {
+		Tower::POWER_EXPONENT = static_cast<real_t>(powerExponent);
+	}
+ 
+	static float depthExponent = static_cast<float>(Tower::DEPTH_EXPONENT);
+	if (ImGui::InputFloat("Depth Exponent", &depthExponent, 0.001f, 0.005f)) {
+		Tower::DEPTH_EXPONENT = static_cast<real_t>(depthExponent);
+	}
+ 
+	static float minDifficulty = static_cast<float>(Tower::MIN_DIFFICULTY);
+	if (ImGui::InputFloat("Min Difficulty", &minDifficulty, 0.1f, 0.5f)) {
+		Tower::MIN_DIFFICULTY = static_cast<real_t>(minDifficulty);
+	}
+ 
+	ImGui::Separator();
+	ImGui::Text("Proficiency weighting (should sum to ~1.0)");
+ 
+	static float profBest = static_cast<float>(Tower::PROF_WEIGHT_BEST);
+	if (ImGui::InputFloat("Prof Weight: Best", &profBest, 0.01f, 0.05f)) {
+		Tower::PROF_WEIGHT_BEST = static_cast<real_t>(profBest);
+	}
+ 
+	static float profSecond = static_cast<float>(Tower::PROF_WEIGHT_SECOND);
+	if (ImGui::InputFloat("Prof Weight: Second", &profSecond, 0.01f, 0.05f)) {
+		Tower::PROF_WEIGHT_SECOND = static_cast<real_t>(profSecond);
+	}
+ 
+	static float profRest = static_cast<float>(Tower::PROF_WEIGHT_REST);
+	if (ImGui::InputFloat("Prof Weight: Rest", &profRest, 0.01f, 0.05f)) {
+		Tower::PROF_WEIGHT_REST = static_cast<real_t>(profRest);
+	}
+ 
+	ImGui::Separator();
+	ImGui::Text("Party scaling");
+ 
+	static float carryBias = static_cast<float>(Tower::PARTY_CARRY_BIAS);
+	if (ImGui::InputFloat("Party Carry Bias", &carryBias, 0.01f, 0.05f)) {
+		Tower::PARTY_CARRY_BIAS = static_cast<real_t>(carryBias);
+	}
+ 
+	static float sizeScaling = static_cast<float>(Tower::PARTY_SIZE_SCALING);
+	if (ImGui::InputFloat("Party Size Scaling", &sizeScaling, 0.01f, 0.05f)) {
+		Tower::PARTY_SIZE_SCALING = static_cast<real_t>(sizeScaling);
+	}
+ 
+	ImGui::Separator();
+	ImGui::Text("Monster-relative scaling");
+	ImGui::TextDisabled("Tier exponent: 0 = old universal scaling, 1 = fully monster-relative");
+ 
+	static float tierExponent = static_cast<float>(Tower::MONSTER_TIER_EXPONENT);
+	if (ImGui::InputFloat("Monster Tier Exponent", &tierExponent, 0.05f, 0.1f)) {
+		Tower::MONSTER_TIER_EXPONENT = static_cast<real_t>(tierExponent);
+	}
+ 
+	static float minTier = static_cast<float>(Tower::MIN_MONSTER_TIER);
+	if (ImGui::InputFloat("Min Monster Tier", &minTier, 0.05f, 0.1f)) {
+		Tower::MIN_MONSTER_TIER = static_cast<real_t>(minTier);
+	}
+ 
+	static float refPower = static_cast<float>(Tower::MONSTER_REFERENCE_POWER);
+	if (ImGui::InputFloat("Reference Power (0 = auto)", &refPower, 0.5f, 1.0f)) {
+		Tower::MONSTER_REFERENCE_POWER = static_cast<real_t>(refPower);
+	}
+
+	ImGui::Separator();
+	ImGui::Text("Monster stat scaling");
+
+	static float hpExponent = static_cast<float>(Tower::HP_EXPONENT);
+	if (ImGui::InputFloat("Monster HP Exponent", &hpExponent, 0.005f, 0.01f)) {
+		Tower::HP_EXPONENT = static_cast<real_t>(hpExponent);
+	}
+ 
+	static float dexConExponent = static_cast<float>(Tower::DEX_CON_EXPONENT);
+	if (ImGui::InputFloat("Dex Con Exponent", &dexConExponent, 0.005f, 0.01f)) {
+		Tower::DEX_CON_EXPONENT = static_cast<real_t>(dexConExponent);
+	}
+ 
+	static float profExponent = static_cast<float>(Tower::PROF_SCALE_EXPONENT);
+	if (ImGui::InputFloat("Proficiency Exponent", &profExponent, 0.005f, 0.01f)) {
+		Tower::PROF_SCALE_EXPONENT = static_cast<real_t>(profExponent);
+	}
+
+	ImGui::Text("Reference skeleton power in use: %.2f", static_cast<float>(Tower::getMonsterReferencePower()));
+ 
+	ImGui::Separator();
+ 
+	// Live readout for the local player, so tuning has instant feedback
+	// without needing to check the log or reload a floor.
+	if (players[clientnum] && players[clientnum]->entity) {
+		Stat* myStats = players[clientnum]->entity->getStats();
+		if (myStats) {
+			real_t power = Tower::getPower(myStats);
+			real_t difficulty = Tower::getDifficulty(currentlevel);
+			ImGui::Text("Your power: %.2f", static_cast<float>(power));
+			ImGui::Text("Current floor difficulty: %.2f", static_cast<float>(difficulty));
+		}
+	}
+ 
+	if (ImGui::Button("Reset to defaults")) {
+		Tower::DIFFICULTY_BASELINE = 15.0;
+		Tower::PROF_TO_STAT = 0.05;
+		Tower::LEVEL_WEIGHT = 2.0;
+		Tower::MAXHP_WEIGHT = 0.10;
+		Tower::POWER_EXPONENT = 0.93;
+		Tower::DEPTH_EXPONENT = 1.001;
+		Tower::PROF_WEIGHT_BEST = 0.60;
+		Tower::PROF_WEIGHT_SECOND = 0.25;
+		Tower::PROF_WEIGHT_REST = 0.15;
+		Tower::PARTY_CARRY_BIAS = 0.25;
+		Tower::PARTY_SIZE_SCALING = 0.10;
+		Tower::MIN_DIFFICULTY = 1.0;
+		Tower::MONSTER_TIER_EXPONENT = 1.0;
+		Tower::MIN_MONSTER_TIER = 1.0;
+		Tower::MONSTER_REFERENCE_POWER = 0.0;
+		Tower::HP_EXPONENT = 0.9;
+		Tower::DEX_CON_EXPONENT = 0.5;
+		Tower::PROF_SCALE_EXPONENT = 0.2;
+ 
+		// Re-sync all the staged UI floats to match, otherwise the sliders
+		// would silently overwrite the reset the next time any field
+		// is touched (ImGui InputFloat only writes back on change).
+		baseline = static_cast<float>(Tower::DIFFICULTY_BASELINE);
+		profToStat = static_cast<float>(Tower::PROF_TO_STAT);
+		levelWeight = static_cast<float>(Tower::LEVEL_WEIGHT);
+		maxhpWeight = static_cast<float>(Tower::MAXHP_WEIGHT);
+		powerExponent = static_cast<float>(Tower::POWER_EXPONENT);
+		depthExponent = static_cast<float>(Tower::DEPTH_EXPONENT);
+		minDifficulty = static_cast<float>(Tower::MIN_DIFFICULTY);
+		profBest = static_cast<float>(Tower::PROF_WEIGHT_BEST);
+		profSecond = static_cast<float>(Tower::PROF_WEIGHT_SECOND);
+		profRest = static_cast<float>(Tower::PROF_WEIGHT_REST);
+		carryBias = static_cast<float>(Tower::PARTY_CARRY_BIAS);
+		sizeScaling = static_cast<float>(Tower::PARTY_SIZE_SCALING);
+		tierExponent = static_cast<float>(Tower::MONSTER_TIER_EXPONENT);
+		minTier = static_cast<float>(Tower::MIN_MONSTER_TIER);
+		refPower = static_cast<float>(Tower::MONSTER_REFERENCE_POWER);
+		hpExponent = static_cast<float>(Tower::HP_EXPONENT);
+		dexConExponent = static_cast<float>(Tower::DEX_CON_EXPONENT);
+		profExponent = static_cast<float>(Tower::PROF_SCALE_EXPONENT);
+	}
+ 
+	ImGui::End();
+}
+ 
+void ImGui_t::showStatMenu() {
+	if (!showStats)
+        return;
+ 
+	ImGui::Begin("Stats", nullptr);
+ 
+	ImGui::Separator();
+	const auto& attNames = ModCheatCommands::getAttNames();
+	static int currentAtt = 0;
+	static int statVal = stats[clientnum]->STR;
+	if (ImGui::Button("Edit Attribute")) {
+		ModCheatCommands::editStat(0, currentAtt, statVal); // 0 = attribute
+	}
+	ImGui::SameLine();
+	const char* currentAttName = attNames[currentAtt].c_str();
+ 
+	if (ImGui::BeginCombo("Attribute", currentAttName))
+	{
+		for (int n = 0; n < attNames.size(); n++)
 		{
+			const bool is_selected = (currentAtt == n);
+ 
+			if (ImGui::Selectable(attNames[n].c_str(), is_selected)) {
+				currentAtt = n;
+				switch ( currentAtt ) {
+					case 0: statVal = stats[clientnum]->STR; break;
+					case 1: statVal = stats[clientnum]->DEX; break;
+					case 2: statVal = stats[clientnum]->CON; break;
+					case 3: statVal = stats[clientnum]->INT; break;
+					case 4: statVal = stats[clientnum]->PER; break;
+					case 5: statVal = stats[clientnum]->CHR; break;
+				}
+			}
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::InputInt("Value", &statVal, 1, 10);
+ 
+	ImGui::Separator();
+	const auto& proNames = ModCheatCommands::getProNames();
+	static int currentPro = 0;
+	static int proVal = stats[clientnum]->getProficiency(currentPro);
+	if (ImGui::Button("Edit Proficiency")) {
+		ModCheatCommands::editStat(1, currentPro, proVal); // 1 = proficiency
+	}
+	ImGui::SameLine();
+	const char* currentProName = proNames[currentPro].c_str();
+ 
+	if (ImGui::BeginCombo("Proficiency", currentProName))
+	{
+		for (int n = 0; n < proNames.size(); n++)
+		{
+			const bool is_selected = (currentPro == n);
+ 
+			if (ImGui::Selectable(proNames[n].c_str(), is_selected)) {
+				currentPro = n;
+				proVal = stats[clientnum]->getProficiency(currentPro);
+			}
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::InputInt("Pro Value", &proVal, 1, 10);
+ 
+	ImGui::Separator();
+	static const char* vitalNames[] = { "MAXHP", "HP", "MAXMP", "MP", "HUNGER" };
+	static int currentVital = 0;
+	static int vitalVal = stats[clientnum]->MAXHP;
+	if (ImGui::Button("Edit Vital")) {
+		ModCheatCommands::editStat(2, currentVital, vitalVal); // 2 = vital
+	}
+	ImGui::SameLine();
+	const char* currentVitalName = vitalNames[currentVital];
+ 
+	if (ImGui::BeginCombo("Vital", currentVitalName))
+	{
+		for (int n = 0; n < IM_ARRAYSIZE(vitalNames); n++)
+		{
+			const bool is_selected = (currentVital == n);
+ 
+			if (ImGui::Selectable(vitalNames[n], is_selected)) {
+				currentVital = n;
+				switch ( currentVital ) {
+					case 0: vitalVal = stats[clientnum]->MAXHP; break;
+					case 1: vitalVal = stats[clientnum]->HP; break;
+					case 2: vitalVal = stats[clientnum]->MAXMP; break;
+					case 3: vitalVal = stats[clientnum]->MP; break;
+					case 4: vitalVal = stats[clientnum]->HUNGER; break;
+				}
+			}
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::InputInt("Vital Value", &vitalVal, 1, 10);
+ 
+	ImGui::End();
+}
+void ImGui_t::showCheatMenu() {
+
+	extern bool loadnextlevel;
+	extern bool loadingSameLevelAsCurrent;
+	extern bool betterGodMode;
+	extern bool infMana;
+	extern bool allowSaveDeletion;
+	extern bool noclip;
+	extern bool buddhamode;
+	extern bool disableHunger;
+	extern bool shardOfVitality;
+	extern int goldAmount;
+	extern int skipLevelsOnLoad;
+	extern std::string loadCustomNextMap;
+    static char mapToSearchBuf[256] = ""; 
+    
+    ImGui::Begin("Cheats", nullptr);
+    const float windowWidth = ImGui::GetWindowWidth();
+    if ( ImGui::Button("Give Gold") )
+	{
+		ModCheatCommands::giveGold(goldAmount);
+	}
+	ImGui::SetNextItemWidth(windowWidth * .5);
+	ImGui::SliderInt("Gold Amount", &goldAmount, 0, 1000);
+	ImGui::Separator();
+    if ( ImGui::Button("Next level") )
+    {
+        ModCheatCommands::loadNextFloor(skipLevelsOnLoad);
+    }
+    ImGui::SameLine();
+	if (ImGui::Button("Repeat Floor")) {
+		ModCheatCommands::loadNextFloor(-1);
+	}
+    ImGui::SetNextItemWidth(windowWidth * .5f);
+    ImGui::SliderInt("Skip Levels", &skipLevelsOnLoad, 0, 10);
+	if ( ImGui::Button("Load custom") ) {
+
+        std::string mapToSearch(mapToSearchBuf); 
+        
+        std::string mapPath = "maps/";
+        mapPath.append(mapToSearch);
+        if ( mapPath.find(".lmp") == std::string::npos )
+        {
+            mapPath.append(".lmp");
+        }
+        
+        if ( !PHYSFS_getRealDir(mapPath.c_str()) )
+        {
+
+		}
+        else
+        {
+            loadCustomNextMap = mapToSearch;
+			ModCheatCommands::loadNextFloor(0);
+        }
+        
+    }
+    ImGui::SameLine();
+
+    ImGui::InputTextWithHint("Level file name", "enter name here", mapToSearchBuf, sizeof(mapToSearchBuf));
+    ImGui::Separator();
+	static int currentItem2 = 0;
+	const char* statuses[] = { "Broken", "Decrepit", "Worn", "Servicable", "Excellent" };
+
+	static int spawnItemBeatitude;
+	static int spawnItemStatusIndex = EXCELLENT;
+	if ( ImGui::Button("Spawn Item") )
+	{
+		dropItem(newItem(static_cast<ItemType>(currentItem2), static_cast<Status>(spawnItemStatusIndex), spawnItemBeatitude, 1, local_rng.rand(), appraised, &stats[clientnum]->inventory), 0);
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(windowWidth * .5);
+	const char* combo_preview_value2 = items[currentItem2].getIdentifiedName();
+	if ( ImGui::BeginCombo("items2", combo_preview_value2) )
+	{
+		// Display alphabetically, but keep currentItem2 as the real item index
+		// so the spawn function still receives the correct ItemType.
+		std::vector<int> sortedItemOrder(IM_ARRAYSIZE(items));
+		for ( int i = 0; i < (int)sortedItemOrder.size(); ++i )
+		{
+			sortedItemOrder[i] = i;
+		}
+		std::sort(sortedItemOrder.begin(), sortedItemOrder.end(), [](int a, int b)
+		{
+			const char* sa = items[a].getIdentifiedName();
+			const char* sb = items[b].getIdentifiedName();
+			while ( *sa && *sb )
+			{
+				const int ca = std::tolower((unsigned char)*sa);
+				const int cb = std::tolower((unsigned char)*sb);
+				if ( ca != cb )
+				{
+					return ca < cb;
+				}
+				++sa;
+				++sb;
+			}
+			if ( *sa != *sb )
+			{
+				return *sa == '\0'; // shorter string first
+			}
+			return a < b; // stable tie-break on original index
+		});
+		for ( int sortedIdx = 0; sortedIdx < (int)sortedItemOrder.size(); sortedIdx++ )
+		{
+			const int n = sortedItemOrder[sortedIdx];
+			ImGui::PushID(n); // item names may repeat, so key the widget on the real index
 			const bool is_selected = (currentItem2 == n);
 			if ( ImGui::Selectable(items[n].getIdentifiedName(), is_selected) )
 				currentItem2 = n;
 
-			// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
 			if ( is_selected )
 				ImGui::SetItemDefaultFocus();
+			ImGui::PopID();
 		}
 		ImGui::EndCombo();
 	}
 
-	const float windowWidth = ImGui::GetWindowWidth();
 	ImGui::SetNextItemWidth(windowWidth * .25);
-	ImGui::Combo("Blessing", &spawnItemBeatitudeIndex, beatitudes, IM_ARRAYSIZE(beatitudes));
+
+	ImGui::InputInt("Blessing", &spawnItemBeatitude, 1, 10);
+
 	ImGui::SetNextItemWidth(windowWidth * .25);
+
 	ImGui::Combo("Status", &spawnItemStatusIndex, statuses, IM_ARRAYSIZE(statuses));
+
+	toggleButton("Appraised", appraised, toggleAppraised);
 
 	ImGui::Separator();
 
+	static int currentspell = 1;
+
+	if ( ImGui::Button("Learn Spell") )
 	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t9GUI - DebugStats.t8Status).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
 
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom", &plotYZoom, 1, 20);
+		addSpell(currentspell, clientnum, true);
+	}
+	ImGui::SameLine();
 
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
+	const char* spell_preview = spellNames[currentspell - 1];
+	if ( ImGui::BeginCombo("Spell", spell_preview) )
+	{
+		// Display alphabetically, but keep currentspell as the real spell ID
+		// (array index + 1) so addSpell still receives the correct spell.
+		std::vector<int> sortedSpellOrder(NUM_SPELLS - 1);
+		for ( int i = 0; i < (int)sortedSpellOrder.size(); ++i )
 		{
-			plotIndex = 0;
+			sortedSpellOrder[i] = i;
 		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
+		std::sort(sortedSpellOrder.begin(), sortedSpellOrder.end(), [](int a, int b)
 		{
-			if ( plotValues[n] == 0.f )
+			const char* sa = spellNames[a];
+			const char* sb = spellNames[b];
+			while ( *sa && *sb )
 			{
-				--usefulSamples;
+				const int ca = std::tolower((unsigned char)*sa);
+				const int cb = std::tolower((unsigned char)*sb);
+				if ( ca != cb )
+				{
+					return ca < cb;
+				}
+				++sa;
+				++sb;
 			}
-			average += plotValues[n];
+			if ( *sa != *sb )
+			{
+				return *sa == '\0';
+			}
+			return a < b;
+		});
+		for ( int sortedIdx = 0; sortedIdx < (int)sortedSpellOrder.size(); sortedIdx++ )
+		{
+			const int n = sortedSpellOrder[sortedIdx];
+			ImGui::PushID(n);
+			const bool is_selected = (currentspell == n + 1);
+			if (ImGui::Selectable(spellNames[n], is_selected))
+				currentspell = n + 1;
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+			ImGui::PopID();
 		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
+		ImGui::EndCombo();
+	}
+	if (ImGui::Button("Learn all Spells")) {
+		for (int i = 0; i < NUM_SPELLS; ++i)
+        {
+            addSpell(i, clientnum, true);
+        }
+	}
+	ImGui::Separator();
+	const auto& monster_preview = ModCheatCommands::getMonsterNames();
+	const auto& monster_ids = ModCheatCommands::getMonsterIDS();
+	static int currentMonster = 0;
+	if (ImGui::Button("Summon Monster")) {
 
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
+		Entity* monster = summonMonster(monster_ids[currentMonster], players[clientnum]->entity->x, players[clientnum]->entity->y);
+		if ( monster ) {
+			monster->seedEntityRNG(local_rng.getU32());
+		}
+	}
+	ImGui::SameLine();
+	const char* currentMonsterName =
+		(currentMonster >= 0 && currentMonster < monster_preview.size())
+			? monster_preview[currentMonster].c_str()
+			: "Unknown";
 
-		ImGui::PlotLines("GUI ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
+	if (ImGui::BeginCombo("Monster", currentMonsterName))
+	{
+		for (int n = 0; n < monster_preview.size(); n++)
+		{
+			const bool is_selected = (currentMonster == n);
+
+			if (ImGui::Selectable(monster_preview[n].c_str(), is_selected))
+				currentMonster = n;
+
+			if (is_selected)
+				ImGui::SetItemDefaultFocus();
+		}
+
+		ImGui::EndCombo();
+	}
+	ImGui::Separator();
+	ImGui::Text("Toggles");
+	toggleButton("God Mode", betterGodMode, &ModCheatCommands::toggleGodMode);
+	ImGui::SameLine();
+	toggleButton("Infinite Mana", infMana, &ModCheatCommands::toggleInfMana);
+	ImGui::SameLine();
+	toggleButton("No clip", noclip, &ModCheatCommands::toggleNoClip);
+	ImGui::SameLine();
+	toggleButton("Disable Death", buddhamode, &ModCheatCommands::toggleDontDie);
+	ImGui::SameLine();
+	toggleButton("Disable Hunger", disableHunger, &ModCheatCommands::toggleDisableHunger);
+	ImGui::SameLine();
+	if (players[clientnum]->isLocalPlayerAlive()) {
+		toggleButton("Invisibility", players[clientnum]->entity->isInvisible(), &ModCheatCommands::toggleInvisibility);
+	}
+	toggleButton("Disable Monster Scaling", Tower::DISABLE_MONSTER_SCALING, &Tower::toggleMonsterScaling);
+	toggleButton("Allow Save Deletion", allowSaveDeletion, &ModCheatCommands::toggleSaveDeletion);
+	toggleButton("Shard of Vitality", shardOfVitality, &ModCheatCommands::toggleShardOfVitality);
+	if (ImGui::Button("Reveal Map"))
+	{
+		ModCheatCommands::revealMap();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Level up"))
+	{
+		ModCheatCommands::levelUp();
+	}
+	if (ImGui::Button("Reset Merchant Hostility"))
+	{
+		ShopkeeperPlayerHostility.reset();
 	}
 
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT6 - DebugStats.drawWorldT1).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
+	ImGui::Separator();
 
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom1", &plotYZoom, 1, 20);
 
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples1", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Draw ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t6Messages - DebugStats.t5MainDraw).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom3", &plotYZoom, 1, 20);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples3", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("doFrames() ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT4 - DebugStats.drawWorldT3).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom3", &plotYZoom, 1, 20);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples3", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Raycast ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT5 - DebugStats.drawWorldT4).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom4", &plotYZoom, 1, 20);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples4", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Draw world ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT6 - DebugStats.drawWorldT5).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom5", &plotYZoom, 1, 20);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples5", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Draw entities ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = -1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.t4Music - DebugStats.t3SteamCallbacks).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom6", &plotYZoom, 1, 144);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples6", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Frame Time ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	{
-		float milliseconds = 1000 * std::chrono::duration_cast<std::chrono::duration<double>>(DebugStats.drawWorldT3 - DebugStats.drawWorldT2).count();
-		static int plotIndex = 0;
-		static float plotValues[1000] = { 0.f };
-
-		static float plotYZoom = 10.f;
-		static int plotSamples = 50;
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderFloat("Y Zoom2", &plotYZoom, 1, 20);
-
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(windowWidth * .25);
-		ImGui::SliderInt("Samples2", &plotSamples, 50, 1000);
-
-		plotValues[plotIndex] = milliseconds;
-		++plotIndex;
-		if ( plotIndex >= plotSamples )
-		{
-			plotIndex = 0;
-		}
-
-		float average = 0.0f;
-		int usefulSamples = plotSamples;
-		for ( int n = 0; n < std::min(plotSamples, IM_ARRAYSIZE(plotValues)); n++ )
-		{
-			if ( plotValues[n] == 0.f )
-			{
-				--usefulSamples;
-			}
-			average += plotValues[n];
-		}
-		average /= (float)std::min(usefulSamples, IM_ARRAYSIZE(plotValues));
-
-		char overlay[32];
-		sprintf(overlay, "avg %.5fms", average);
-
-		ImGui::PlotLines("Occlusion ms", plotValues, std::min(plotSamples, IM_ARRAYSIZE(plotValues)), 0, overlay, 0.f, plotYZoom, ImVec2(0, 50.f));
-	}
-
-	ImGui::End();
 }
+
+
+
 #endif
 #endif
 

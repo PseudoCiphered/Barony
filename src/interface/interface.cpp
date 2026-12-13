@@ -7724,6 +7724,28 @@ void GenericGUIMenu::openGUI(int type, Item* effectItem, int effectBeatitude, in
 	rebuildGUIInventory();
 }
 
+void GenericGUIMenu::openEnchantWeaponGUIBypass()
+{
+    Item* fakeScroll = newItem(
+        SCROLL_ENCHANTWEAPON,
+        EXCELLENT,   // status (any valid Status enum)
+        0,           // beatitude
+        1,           // count
+        0,           // appearance
+        false,
+        nullptr
+    );
+
+    fakeScroll = itemPickup(gui_player, fakeScroll); // links it into stats[gui_player]->inventory
+
+    openGUI(
+        GUI_TYPE_ITEMFX,
+        fakeScroll,
+        fakeScroll->beatitude,
+        fakeScroll->type,
+        SPELL_NONE
+    );
+}
 void GenericGUIMenu::openGUI(int type, bool experimenting, Item* itemOpenedWith)
 {
 	this->closeGUI();
@@ -9230,7 +9252,7 @@ void GenericGUIMenu::alchemyCookCombination()
 		if ( alchemyGUI.torchCount.count >= 0 )
 		{
 			std::vector<Item*> torches;
-			Item* torchesEquipped{};
+			Item* torchesEquipped;
 			for ( node_t* invnode = stats[gui_player]->inventory.first; invnode != NULL; invnode = invnode->next )
 			{
 				Item* item = (Item*)invnode->element;
@@ -11822,6 +11844,7 @@ bool GenericGUIMenu::tinkeringGetItemValue(const Item* item, int* metal, int* ma
 		case SPELLBOOK_SANCTUARY:
 		case SPELLBOOK_HOLY_BEAM:
 		case SPELLBOOK_DOMINATE:
+		case SPELLBOOK_TIME_STOP:
 
 		case SPELLBOOK_SUMMON:
 		case SPELLBOOK_STEAL_WEAPON:
@@ -24247,6 +24270,7 @@ void GenericGUIMenu::ItemEffectGUI_t::getItemEffectCost(Item* itemUsedWith, int&
 	}
 	else if ( currentMode == ITEMFX_MODE_SCROLL_ENCHANT_WEAPON )
 	{
+
 		goldCost = 75;
 		if ( parentGUI.isItemEnchantWeaponable(itemUsedWith) )
 		{

@@ -36,7 +36,7 @@ See LICENSE for details.
 #endif
 #include "ui/MainMenu.hpp"
 #include "ui/GameUI.hpp"
-
+#include "tower.hpp"
 /*-------------------------------------------------------------------------------
 
 Entity::Entity)
@@ -3179,7 +3179,7 @@ void Entity::setHP(int amount)
 
 	int healthDiff = entitystats->HP;
 
-	if ( this->behavior == &actPlayer && godmode )
+	if ( this->behavior == &actPlayer && (godmode || betterGodMode) )
 	{
 		amount = entitystats->MAXHP;
 	}
@@ -3255,7 +3255,7 @@ void Entity::modHP(int amount)
 
 	if ( this->behavior == &actPlayer )
 	{
-		if ( godmode && amount < 0 )
+		if ( (godmode || betterGodMode) && amount < 0 )
 		{
 			amount = 0;
 		}
@@ -3669,7 +3669,7 @@ int Entity::getHungerTickRate(Stat* myStats, bool isPlayer, bool checkItemsEffec
 	int vampiricHunger = 0;
 	if ( checkItemsEffects )
 	{
-		if ( myStats->getEffectActive(EFF_VAMPIRICAURA) )
+		if ( myStats->getEffectActive(EFF_VAMPIRICAURA) && !disableHunger)
 		{
 			if ( myStats->EFFECTS_TIMERS[EFF_VAMPIRICAURA] == -2 )
 			{
@@ -4642,7 +4642,7 @@ void Entity::handleEffects(Stat* myStats)
 	// hunger
 	int hungerTickRate = Entity::getHungerTickRate(myStats, behavior == &actPlayer, true);
 	int vampiricHunger = 0;
-	if ( myStats->getEffectActive(EFF_VAMPIRICAURA) )
+	if ( myStats->getEffectActive(EFF_VAMPIRICAURA) && !disableHunger)
 	{
 		if ( myStats->EFFECTS_TIMERS[EFF_VAMPIRICAURA] == -2 )
 		{
@@ -4653,7 +4653,7 @@ void Entity::handleEffects(Stat* myStats)
 			vampiricHunger = 1;
 		}
 	}
-	bool processHunger = (svFlags & SV_FLAG_HUNGER) && !MFLAG_DISABLEHUNGER; // check server flags if hunger is enabled.
+	bool processHunger = ((svFlags & SV_FLAG_HUNGER) && !MFLAG_DISABLEHUNGER) && !disableHunger; // check server flags if hunger is enabled.
 	if ( player >= 0 )
 	{
 		if ( myStats->type == SKELETON || myStats->type == AUTOMATON )
@@ -15090,6 +15090,7 @@ void Entity::attack(int pose, int charge, Entity* target)
 							else
 							{
 								// kill monster
+								Tower::notifyMonsterKilled(player); 
 								messagePlayerMonsterEvent(player, color, *hitstats, Language::get(692), Language::get(697), MSG_COMBAT);
 								if ( player >= 0 && hit.entity && hit.entity->behavior == &actMonster )
 								{
@@ -20223,8 +20224,6 @@ void setRandomMonsterStats(Stat* stats, BaronyRNG& rng)
 	messagePlayer(0, "Chr: %d", stats->CHR);
 	messagePlayer(0, "LVL: %d", stats->LVL);
 	messagePlayer(0, "GOLD: %d", stats->GOLD);*/
-
-
 	return;
 }
 
@@ -26859,11 +26858,21 @@ int Entity::getHealringFromEquipment(Entity* my, Stat& myStats, bool isPlayer)
 				healring++;
 				if ( cursedItemIsBuff )
 				{
-					healring += std::min(static_cast<int>(abs(myStats.ring->beatitude)), 1);
+					if (shardOfVitality) {
+						healring += std::min(static_cast<int>(abs(myStats.ring->beatitude)), 2);
+					}
+					else {
+						healring += std::min(static_cast<int>(abs(myStats.ring->beatitude)), 1);
+					}
 				}
 				else
 				{
-					healring += std::min(static_cast<int>(myStats.ring->beatitude), 1);
+					if (shardOfVitality) {
+						healring += std::min(static_cast<int>(abs(myStats.ring->beatitude)), 2);
+					}
+					else {
+						healring += std::min(static_cast<int>(abs(myStats.ring->beatitude)), 1);
+					}
 				}
 			}
 			else
@@ -26879,6 +26888,24 @@ int Entity::getHealringFromEquipment(Entity* my, Stat& myStats, bool isPlayer)
 			if ( myStats.breastplate->beatitude >= 0 || cursedItemIsBuff )
 			{
 				healring++;
+				if ( cursedItemIsBuff )
+				{
+					if (shardOfVitality) {
+						healring += std::min(static_cast<int>(abs(myStats.breastplate->beatitude)), 2);
+					}
+					else {
+						healring += std::min(static_cast<int>(abs(myStats.breastplate->beatitude)), 1);
+					}
+				}
+				else
+				{
+					if (shardOfVitality) {
+						healring += std::min(static_cast<int>(abs(myStats.breastplate->beatitude)), 2);
+					}
+					else {
+						healring += std::min(static_cast<int>(abs(myStats.breastplate->beatitude)), 1);
+					}
+				}
 			}
 			else
 			{
@@ -26978,9 +27005,19 @@ int Entity::getHealthRegenInterval(Entity* my, Stat& myStats, bool isPlayer, boo
 		myStats.setEffectValueUnsafe(EFF_HP_REGEN, oldRegen);
 	}
 	
-	if ( healring > 3 )
+	if ( shardOfVitality )
 	{
-		healring = 3;
+		if ( healring > 6 )
+		{
+			healring = 6;
+		}
+	}
+	else
+	{
+		if ( healring > 3 )
+		{
+			healring = 3;
+		}
 	}
 
 	if ( !strncmp(map.name, "Mages Guild", 11) && myStats.type == SHOPKEEPER )
@@ -27066,6 +27103,11 @@ int Entity::getHealthRegenInterval(Entity* my, Stat& myStats, bool isPlayer, boo
 			if ( healring > 0 )
 			{
 				regenPerMinute *= (abs(healring) + 1);
+
+				if ( shardOfVitality )
+				{
+					regenPerMinute *= 2.0;
+				}
 			}
 			else if ( healring < 0 )
 			{
@@ -27074,10 +27116,14 @@ int Entity::getHealthRegenInterval(Entity* my, Stat& myStats, bool isPlayer, boo
 
 			const int regenTicks = TICKS_PER_SECOND * 60 / regenPerMinute;
 			int regenCap = 2 * TICKS_PER_SECOND;
+
 			if ( healring > 0 )
 			{
-				regenCap = 1 * TICKS_PER_SECOND;
+				regenCap = shardOfVitality
+					? TICKS_PER_SECOND / 2
+					: TICKS_PER_SECOND;
 			}
+
 			return std::max(regenCap, regenTicks);
 		}
 	}

@@ -2152,19 +2152,19 @@ void EOSFuncs::joinLobby(LobbyData_t* lobby)
 			else
 			{
 				ConnectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_USING_SAVEGAME;
-				errorOnJoin = true;
+				errorOnJoin = false;
 			}
 		}
 		else if (loadingsavegame > 0 && lobby->LobbyAttributes.isLobbyLoadingSavedGame == 0)
 		{
 			ConnectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_NOT_USING_SAVEGAME;
-			errorOnJoin = true;
+			errorOnJoin = false;
 		}
 		else if ( (loadingsavegame > 0 && lobby->LobbyAttributes.isLobbyLoadingSavedGame > 0)
 			|| (loadinglobbykey > 0 && lobby->LobbyAttributes.lobbyKey > 0) )
 		{
 			ConnectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_WRONG_SAVEGAME;
-			errorOnJoin = true;
+			errorOnJoin = false;
 		}
 		else
 		{
@@ -2185,16 +2185,6 @@ void EOSFuncs::joinLobby(LobbyData_t* lobby)
 		errorOnJoin = true;
 	}
 
-	if (errorOnJoin)
-	{
-		bConnectingToLobbyWindow = false;
-		bConnectingToLobby = false;
-		multiplayer = SINGLE;
-
-		LobbyParameters.clearLobbyToJoin();
-		LobbyLeaveCleanup(EOS.CurrentLobbyData);
-		return;
-	}
 
 	EOS_Lobby_JoinLobbyOptions JoinOptions{};
 	JoinOptions.ApiVersion = EOS_LOBBY_JOINLOBBY_API_LATEST;

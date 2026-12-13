@@ -232,7 +232,7 @@ public:
 		frame = gui->addFrame("toasts");
 		frame->setHollow(true);
 		if (intro) {
-			achievementsCheck = true;
+			achievementsCheck = false;
 		}
 	}
 	void term(const bool clearNotifications)

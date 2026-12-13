@@ -1371,6 +1371,7 @@ if %errorlevel% leq 1 exit 0 else exit %errorlevel%</Command>
     <ClCompile Include="..\..\src\shops.cpp" />
     <ClCompile Include="..\..\src\stat.cpp" />
     <ClCompile Include="..\..\src\stat_shared.cpp" />
+    <ClCompile Include="..\..\src\tower.cpp" />
     <ClCompile Include="..\..\src\steam.cpp" />
     <ClCompile Include="..\..\src\steam_shared.cpp" />
     <ClCompile Include="..\..\src\ui\Button.cpp" />
@@ -1381,6 +1382,7 @@ if %errorlevel% leq 1 exit 0 else exit %errorlevel%</Command>
     <ClCompile Include="..\..\src\ui\Image.cpp" />
     <ClCompile Include="..\..\src\ui\LoadingScreen.cpp" />
     <ClCompile Include="..\..\src\ui\MainMenu.cpp" />
+    <ClCompile Include="..\..\src\ui\ModCheatMenu.cpp" />
     <ClCompile Include="..\..\src\ui\Slider.cpp" />
     <ClCompile Include="..\..\src\ui\Text.cpp" />
     <ClCompile Include="..\..\src\ui\Widget.cpp" />
@@ -1434,6 +1436,7 @@ if %errorlevel% leq 1 exit 0 else exit %errorlevel%</Command>
     <ClInclude Include="..\..\src\shops.hpp" />
     <ClInclude Include="..\..\src\stat.hpp" />
     <ClInclude Include="..\..\src\steam.hpp" />
+    <ClInclude Include="..\..\src\tower.hpp" />
     <ClInclude Include="..\..\src\ui\Button.hpp" />
     <ClInclude Include="..\..\src\ui\Field.hpp" />
     <ClInclude Include="..\..\src\ui\Font.hpp" />
@@ -1442,6 +1445,7 @@ if %errorlevel% leq 1 exit 0 else exit %errorlevel%</Command>
     <ClInclude Include="..\..\src\ui\Image.hpp" />
     <ClInclude Include="..\..\src\ui\LoadingScreen.hpp" />
     <ClInclude Include="..\..\src\ui\MainMenu.hpp" />
+    <ClInclude Include="..\..\src\ui\ModCheatMenu.hpp" />
     <ClInclude Include="..\..\src\ui\Slider.hpp" />
     <ClInclude Include="..\..\src\ui\Text.hpp" />
     <ClInclude Include="..\..\src\ui\Widget.hpp" />

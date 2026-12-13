@@ -496,6 +496,16 @@ Entity::~Entity()
 	}
 }
 
+void Entity::setUID(Uint32 new_uid)
+{
+	if ( mynode && mynode->list == map.entities )
+	{
+		map.entities_map.erase(uid);
+		map.entities_map.insert({ new_uid, mynode });
+	}
+	uid = new_uid;
+}
+
 Stat* Entity::getStats() const
 {
 

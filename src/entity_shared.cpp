@@ -394,7 +394,9 @@ Entity::Entity(Sint32 in_sprite, Uint32 pos, list_t* entlist, list_t* creatureli
 	worldTooltipRequiresButtonHeld(skill[6]),
 	statueInit(skill[0]),
 	statueDir(skill[1]),
-	statueId(skill[3])
+	statueId(skill[3]),
+	onDeathTriggerInvertPower(skill[0]),
+	onDeathTriggerRadius(skill[1])
 {
 	int c;
 	// add the entity to the entity list
@@ -1288,6 +1290,8 @@ char itemNameStrings[NUM_ITEM_STRINGS][32] =
 	"spellbook_sanctuary",
 	"spellbook_holy_beam",
 	"spellbook_dominate",
+	"bag_of_holding",
+	"spellbook_time_stop",
 	""
 };
 
@@ -1581,6 +1585,7 @@ char itemStringsByType[10][NUM_ITEM_STRINGS_BY_TYPE][32] =
 		"spellbook_sanctuary",
 		"spellbook_holy_beam",
 		"spellbook_dominate",
+		"spellbook_time_stop",
 		""
 	},
 	{
@@ -1753,6 +1758,7 @@ char itemStringsByType[10][NUM_ITEM_STRINGS_BY_TYPE][32] =
 		"mask_crystal_visor",
 		"mask_artifact_visor",
 		"mask_marigold",
+		"bag_of_holding",
 		""
 	},
 	{
@@ -2029,7 +2035,64 @@ std::vector<const char*> spriteEditorNameStrings =
 	"NOT USED",
 	"NOT USED",
 	"REVENANT_SKULL",
-	"ADORCISED_WEAPON"
+	"ADORCISED_WEAPON",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+		"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"NOT USED",
+	"ON DEATH TRIGGER"
 };
 
 char monsterEditorNameStrings[NUMMONSTERS][32] =
@@ -3176,7 +3239,21 @@ void setSpriteAttributes(Entity* entityNew, Entity* entityToCopy, Entity* entity
 			entityNew->skill[0] = 0;
 		}
 	}
-
+	else if ( spriteType == 34 ) // on death trigger
+	{
+		if ( entityToCopy != nullptr )
+		{
+			// copy old entity attributes to newly created.
+			entityNew->onDeathTriggerInvertPower = entityToCopy->onDeathTriggerInvertPower;
+			entityNew->onDeathTriggerRadius = entityToCopy->onDeathTriggerRadius;
+		}
+		else
+		{
+			// set default new entity attributes.
+			entityNew->onDeathTriggerInvertPower = 0;
+			entityNew->onDeathTriggerRadius = 5;
+		}
+	}
 	if ( entityToCopy != nullptr )
 	{
 		// if we are duplicating sprite, then copy the x and y coordinates.

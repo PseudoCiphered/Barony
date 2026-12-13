@@ -2617,10 +2617,10 @@ public:
 		void openGameoverWindow();
 		void onMapRestart(int levelNum)
 		{
-#ifndef EDITOR
-			achievementObserver.updateGlobalStat(
-				std::min(STEAM_GSTAT_TUTORIAL1_ATTEMPTS - 1 + levelNum, static_cast<int>(STEAM_GSTAT_TUTORIAL10_ATTEMPTS)), -1);
-#endif // !EDITOR
+//#ifndef EDITOR
+//			AchievementObserver.updateGlobalStat(
+//				std::min(STEAM_GSTAT_TUTORIAL1_ATTEMPTS - 1 + levelNum, static_cast<int>(STEAM_GSTAT_TUTORIAL10_ATTEMPTS)), -1);
+//#endif // !EDITOR
 		}
 
 		class Menu_t
@@ -3126,9 +3126,9 @@ extern ScriptTextParser_t ScriptTextParser;
 //#define USE_THEORA_VIDEO
 #endif // !EDITOR
 #ifdef USE_THEORA_VIDEO
-#include <theoraplayer/theoraplayer.h>
-#include <theoraplayer/Manager.h>
-#include <theoraplayer/VideoFrame.h>
+#include <theoraplayer.h>
+#include <Manager.h>
+#include <VideoFrame.h>
 class VideoManager_t
 {
 	theoraplayer::VideoClip* clip = NULL;
@@ -3182,6 +3182,11 @@ public:
 	static bool queueInit;
 	static bool queueDeinit;
 	static bool disablePlayerControl;
+	static bool showStats;
+	static bool showDifficulty;
+	static bool showDifficultySimulator;
+	static bool showDifficultyCurveSection;
+	static bool appraised;
 	static SDL_Rect debugRect;
 	ImGui_t() {};
 	~ImGui_t()
@@ -3196,8 +3201,19 @@ public:
 	static ImGuiIO& getIO() { return ImGui::GetIO(); }
 	static bool show_demo_window;
 	static void showConsoleCommands();
+	static void showCheatMenu();
+	static void showStatMenu();
+	static void showDifficultyMenu();
+	static void showDifficultySimulatorMenu();
+	static void showDifficultyCurveSectionMenu();
 	static void showHUDTimers();
 	static void buttonConsoleCommandHighlight(const char* cmd, bool flag);
+	static void toggleButton(const char* name, bool flag, void (*callback)());
+	static void toggleStats();
+	static void toggleDifficulty();
+	static void toggleDifficultySimulator();
+	static void toggleDifficultyCurveSection();
+	static void toggleAppraised();
 	static void update();
 	static void render();
 	static bool requestingMouse() // if mouse is detected on a module (the game should not process the mouse clicks)

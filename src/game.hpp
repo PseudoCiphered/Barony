@@ -75,7 +75,8 @@ extern list_t messages;
 extern list_t command_history;
 extern node_t* chosen_command;
 extern bool command;
-extern bool noclip, godmode, buddhamode;
+extern bool noclip, godmode, buddhamode, betterGodMode, infMana, bypassCost, allowSaveDeletion, disableHunger, shardOfVitality;
+extern int goldAmount;
 extern bool everybodyfriendly;
 extern bool combat, combattoggle;
 extern bool assailant[MAXPLAYERS];
@@ -340,6 +341,7 @@ void startMessages();
 bool frameRateLimit(Uint32 maxFrameRate, bool resetAccumulator = true, bool sleep = false);
 extern Uint32 networkTickrate;
 extern bool gameloopFreezeEntities;
+extern bool timeStopWorldFrozen;
 extern Uint32 serverSchedulePlayerHealthUpdate;
 
 void drawAllPlayerCameras();

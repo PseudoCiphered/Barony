@@ -37,6 +37,11 @@ const std::unordered_map<Mesh::BufferType, int> Mesh::ElementsPerVBO = {
 	{Mesh::BufferType::Color, 4},
 };
 
+#ifndef EDITOR
+// Non-editor builds have no zoom support; keep draw functions compiling.
+static float editorZoom = 1.0f;
+#endif
+
 framebuffer main_framebuffer;
 
 Mesh framebuffer::mesh{
@@ -1470,7 +1475,7 @@ void drawImageRotatedAlpha( SDL_Surface* image, SDL_Rect* src, SDL_Rect* pos, re
         return;
     }
     Uint32 color = makeColor(255, 255, 255, alpha);
-    Image::draw(texid[(long int)image->userdata], image->w, image->h,
+    Image::draw(texid[(intptr_t)image->userdata], image->w, image->h,
         src, *pos, SDL_Rect{0, 0, xres, yres}, color, angle);
 }
 
@@ -1487,7 +1492,7 @@ void drawImageColor( SDL_Surface* image, SDL_Rect* src, SDL_Rect* pos, Uint32 co
     if (!image || !pos) {
         return;
     }
-    Image::draw(texid[(long int)image->userdata], image->w, image->h,
+    Image::draw(texid[(intptr_t)image->userdata], image->w, image->h,
         src, *pos, SDL_Rect{0, 0, xres, yres}, color);
 }
 
@@ -1517,7 +1522,7 @@ void drawImage( SDL_Surface* image, SDL_Rect* src, SDL_Rect* pos )
     if (!image || !pos) {
         return;
     }
-    Image::draw(texid[(long int)image->userdata], image->w, image->h,
+    Image::draw(texid[(intptr_t)image->userdata], image->w, image->h,
         src, *pos, SDL_Rect{0, 0, xres, yres}, 0xffffffff);
 }
 
@@ -1547,7 +1552,7 @@ void drawImageScaled( SDL_Surface* image, SDL_Rect* src, SDL_Rect* pos )
     if (!image || !pos) {
         return;
     }
-    Image::draw(texid[(long int)image->userdata], image->w, image->h,
+    Image::draw(texid[(intptr_t)image->userdata], image->w, image->h,
         src, *pos, SDL_Rect{0, 0, xres, yres}, 0xffffffff);
 }
 
@@ -1655,9 +1660,9 @@ void drawLayer(long camx, long camy, int z, map_t* map)
 	SDL_Rect pos;
 
 	minx = std::max<long int>(camx >> TEXTUREPOWER, 0);
-	maxx = std::min<long int>((camx >> TEXTUREPOWER) + xres / TEXTURESIZE + 2, map->width); //TODO: Why are long int and unsigned int being compared?
+	maxx = std::min<long int>((camx >> TEXTUREPOWER) + (xres / editorZoom) / TEXTURESIZE + 2, map->width); //TODO: Why are long int and unsigned int being compared?
 	miny = std::max<long int>(camy >> TEXTUREPOWER, 0);
-	maxy = std::min<long int>((camy >> TEXTUREPOWER) + yres / TEXTURESIZE + 2, map->height); //TODO: Why are long int and unsigned int being compared?
+	maxy = std::min<long int>((camy >> TEXTUREPOWER) + (yres / editorZoom) / TEXTURESIZE + 2, map->height); //TODO: Why are long int and unsigned int being compared?
 	for ( y = miny; y < maxy; y++ )
 	{
 		for ( x = minx; x < maxx; x++ )
@@ -1665,10 +1670,10 @@ void drawLayer(long camx, long camy, int z, map_t* map)
 			index = map->tiles[z + y * MAPLAYERS + x * MAPLAYERS * map->height];
 			if ( index > 0)
 			{
-				pos.x = (int)((x << TEXTUREPOWER) - camx);
-				pos.y = (int)((y << TEXTUREPOWER) - camy);
-				pos.w = TEXTURESIZE;
-				pos.h = TEXTURESIZE;
+				pos.x = (int)(((x << TEXTUREPOWER) - camx) * editorZoom);
+				pos.y = (int)(((y << TEXTUREPOWER) - camy) * editorZoom);
+				pos.w = (int)(TEXTURESIZE * editorZoom);
+				pos.h = (int)(TEXTURESIZE * editorZoom);
 				if ( index >= 0 && index < numtiles )
 				{
 					if ( tiles[index] != NULL )
@@ -2593,10 +2598,10 @@ void drawEntities2D(long camx, long camy)
 		{
 			continue;
 		}
-		pos.x = entity->x * (TEXTURESIZE / 16) - camx;
-		pos.y = entity->y * (TEXTURESIZE / 16) - camy;
-		pos.w = TEXTURESIZE;
-		pos.h = TEXTURESIZE;
+		pos.x = (entity->x * (TEXTURESIZE / 16) - camx) * editorZoom;
+		pos.y = (entity->y * (TEXTURESIZE / 16) - camy) * editorZoom;
+		pos.w = (int)(TEXTURESIZE * editorZoom);
+		pos.h = (int)(TEXTURESIZE * editorZoom);
 		//ttfPrintText(ttf8, 100, 100, inputstr); debug any errant text input in editor
 
 		if ( entity->sprite >= 0 && entity->sprite < numsprites )
@@ -2606,15 +2611,15 @@ void drawEntities2D(long camx, long camy)
 				if ( entity == selectedEntity[0] )
 				{
 					// draws a box around the sprite
-					box.w = TEXTURESIZE;
-					box.h = TEXTURESIZE;
+					box.w = (int)(TEXTURESIZE * editorZoom);
+					box.h = (int)(TEXTURESIZE * editorZoom);
 					box.x = pos.x;
 					box.y = pos.y;
 					drawRect(&box, makeColorRGB(255, 0, 0), 255);
-					box.w = TEXTURESIZE - 2;
-					box.h = TEXTURESIZE - 2;
-					box.x = pos.x + 1;
-					box.y = pos.y + 1;
+					box.w = (int)((TEXTURESIZE - 2) * editorZoom);
+					box.h = (int)((TEXTURESIZE - 2) * editorZoom);
+					box.x = pos.x + (int)(1 * editorZoom);
+					box.y = pos.y + (int)(1 * editorZoom);
 					drawRect(&box, makeColorRGB(0, 0, 255), 255);
 				}
 				
@@ -2628,8 +2633,8 @@ void drawEntities2D(long camx, long camy)
 				}
 				else if ( entity->sprite == 21 )
 				{
-					pos.y += sprites[entity->sprite]->h / 2;
-					pos.x += sprites[entity->sprite]->w / 2;
+					pos.y += (int)(sprites[entity->sprite]->h / 2 * editorZoom);
+					pos.x += (int)(sprites[entity->sprite]->w / 2 * editorZoom);
 					// chest
 					switch ( (int)entity->yaw )
 					{
@@ -2657,8 +2662,8 @@ void drawEntities2D(long camx, long camy)
 				}
 				else if ( entity->sprite == 133 )
 				{
-					pos.y += sprites[entity->sprite]->h / 2;
-					pos.x += sprites[entity->sprite]->w / 2;
+					pos.y += (int)(sprites[entity->sprite]->h / 2 * editorZoom);
+					pos.x += (int)(sprites[entity->sprite]->w / 2 * editorZoom);
 					switch ( entity->signalInputDirection )
 					{
 						case 0:
@@ -2681,8 +2686,8 @@ void drawEntities2D(long camx, long camy)
 				}
 				else if ( entity->sprite == 185 || entity->sprite == 186 || entity->sprite == 187 )
 				{
-					pos.y += sprites[entity->sprite]->h / 2;
-					pos.x += sprites[entity->sprite]->w / 2;
+					pos.y += (int)(sprites[entity->sprite]->h / 2 * editorZoom);
+					pos.x += (int)(sprites[entity->sprite]->w / 2 * editorZoom);
 					switch ( entity->signalInputDirection )
 					{
 					case 0:
@@ -2707,10 +2712,10 @@ void drawEntities2D(long camx, long camy)
 				{
 					if ( entity->sprite == 131 ) // light source draw rgb
 					{
-						box.w = 12;
-						box.h = 12;
-						box.x = pos.x + 16;
-						box.y = pos.y + 4;
+						box.w = (int)(12 * editorZoom);
+						box.h = (int)(12 * editorZoom);
+						box.x = pos.x + (int)(16 * editorZoom);
+						box.y = pos.y + (int)(4 * editorZoom);
 						drawRect(&box, makeColorRGB(
 							(entity->lightSourceRGB >> 0) & 0xFF,
 							(entity->lightSourceRGB >> 8) & 0xFF,
@@ -2726,15 +2731,15 @@ void drawEntities2D(long camx, long camy)
 				if ( entity == selectedEntity[0] )
 				{
 					// draws a box around the sprite
-					box.w = TEXTURESIZE;
-					box.h = TEXTURESIZE;
+					box.w = (int)(TEXTURESIZE * editorZoom);
+					box.h = (int)(TEXTURESIZE * editorZoom);
 					box.x = pos.x;
 					box.y = pos.y;
 					drawRect(&box, makeColorRGB(255, 0, 0), 255);
-					box.w = TEXTURESIZE - 2;
-					box.h = TEXTURESIZE - 2;
-					box.x = pos.x + 1;
-					box.y = pos.y + 1;
+					box.w = (int)((TEXTURESIZE - 2) * editorZoom);
+					box.h = (int)((TEXTURESIZE - 2) * editorZoom);
+					box.x = pos.x + (int)(1 * editorZoom);
+					box.y = pos.y + (int)(1 * editorZoom);
 					drawRect(&box, makeColorRGB(0, 0, 255), 255);
 				}
 				drawImageScaled(sprites[0], nullptr, &pos);
@@ -2745,15 +2750,15 @@ void drawEntities2D(long camx, long camy)
 			if ( entity == selectedEntity[0] )
 			{
 				// draws a box around the sprite
-				box.w = TEXTURESIZE;
-				box.h = TEXTURESIZE;
+				box.w = (int)(TEXTURESIZE * editorZoom);
+				box.h = (int)(TEXTURESIZE * editorZoom);
 				box.x = pos.x;
 				box.y = pos.y;
 				drawRect(&box, makeColorRGB(255, 0, 0), 255);
-				box.w = TEXTURESIZE - 2;
-				box.h = TEXTURESIZE - 2;
-				box.x = pos.x + 1;
-				box.y = pos.y + 1;
+				box.w = (int)((TEXTURESIZE - 2) * editorZoom);
+				box.h = (int)((TEXTURESIZE - 2) * editorZoom);
+				box.x = pos.x + (int)(1 * editorZoom);
+				box.y = pos.y + (int)(1 * editorZoom);
 				drawRect(&box, makeColorRGB(0, 0, 255), 255);
 			}
 			drawImageScaled(sprites[0], nullptr, &pos);
@@ -2774,10 +2779,10 @@ void drawEntities2D(long camx, long camy)
 		{
 			continue;
 		}
-		pos.x = entity->x * (TEXTURESIZE / 16) - camx;
-		pos.y = entity->y * (TEXTURESIZE / 16) - camy;
-		pos.w = TEXTURESIZE;
-		pos.h = TEXTURESIZE;
+		pos.x = (entity->x * (TEXTURESIZE / 16) - camx) * editorZoom;
+		pos.y = (entity->y * (TEXTURESIZE / 16) - camy) * editorZoom;
+		pos.w = (int)(TEXTURESIZE * editorZoom);
+		pos.h = (int)(TEXTURESIZE * editorZoom);
 		//ttfPrintText(ttf8, 100, 100, inputstr); debug any errant text input in editor
 
 		if ( entity->sprite >= 0 && entity->sprite < numsprites && entity->sprite < spriteEditorNameStrings.size() )
@@ -3251,8 +3256,8 @@ void drawEntities2D(long camx, long camy)
 
 					}
 				}
-				else if ( (omousex / TEXTURESIZE) * 32 == pos.x
-						&& (omousey / TEXTURESIZE) * 32 == pos.y
+				else if ( (int)((omousex / editorZoom + camx) / (1 << TEXTUREPOWER)) == (int)(entity->x / 16)
+						&& (int)((omousey / editorZoom + camy) / (1 << TEXTUREPOWER)) == (int)(entity->y / 16)
 						&& selectedEntity[0] == NULL
 						&& entity->sprite < spriteEditorNameStrings.size()
 						&& hovertext
@@ -3306,14 +3311,14 @@ void drawEntities2D(long camx, long camy)
 void drawGrid(int camx, int camy)
 {
 	Uint32 color = makeColorRGB(127, 127, 127);
-	drawLine(-camx, (map.height << TEXTUREPOWER) - camy, (map.width << TEXTUREPOWER) - camx, (map.height << TEXTUREPOWER) - camy, color, 255);
-	drawLine((map.width << TEXTUREPOWER) - camx, -camy, (map.width << TEXTUREPOWER) - camx, (map.height << TEXTUREPOWER) - camy, color, 255);
+	drawLine((-camx) * editorZoom, ((map.height << TEXTUREPOWER) - camy) * editorZoom, ((map.width << TEXTUREPOWER) - camx) * editorZoom, ((map.height << TEXTUREPOWER) - camy) * editorZoom, color, 255);
+	drawLine(((map.width << TEXTUREPOWER) - camx) * editorZoom, (-camy) * editorZoom, ((map.width << TEXTUREPOWER) - camx) * editorZoom, ((map.height << TEXTUREPOWER) - camy) * editorZoom, color, 255);
 	for ( int y = 0; y < map.height; y++ )
 	{
 		for ( int x = 0; x < map.width; x++ )
 		{
-			drawLine((x << TEXTUREPOWER) - camx, (y << TEXTUREPOWER) - camy, ((x + 1) << TEXTUREPOWER) - camx, (y << TEXTUREPOWER) - camy, color, 255);
-			drawLine((x << TEXTUREPOWER) - camx, (y << TEXTUREPOWER) - camy, (x << TEXTUREPOWER) - camx, ((y + 1) << TEXTUREPOWER) - camy, color, 255);
+			drawLine(((x << TEXTUREPOWER) - camx) * editorZoom, ((y << TEXTUREPOWER) - camy) * editorZoom, (((x + 1) << TEXTUREPOWER) - camx) * editorZoom, ((y << TEXTUREPOWER) - camy) * editorZoom, color, 255);
+			drawLine(((x << TEXTUREPOWER) - camx) * editorZoom, ((y << TEXTUREPOWER) - camy) * editorZoom, ((x << TEXTUREPOWER) - camx) * editorZoom, (((y + 1) << TEXTUREPOWER) - camy) * editorZoom, color, 255);
 		}
 	}
 }
@@ -3340,8 +3345,8 @@ void drawEditormap(long camx, long camy)
 	// initial box dimensions
 	src.x = (xres - 120) + (((real_t)camx / TEXTURESIZE) * 112.0) / map.width;
 	src.y = 24 + (((real_t)camy / TEXTURESIZE) * 112.0) / map.height;
-	src.w = (112.0 / map.width) * ((real_t)xres / TEXTURESIZE);
-	src.h = (112.0 / map.height) * ((real_t)yres / TEXTURESIZE);
+	src.w = (112.0 / map.width) * ((real_t)(xres / editorZoom) / TEXTURESIZE);
+	src.h = (112.0 / map.height) * ((real_t)(yres / editorZoom) / TEXTURESIZE);
 
 	// clip at left edge
 	if ( src.x < xres - 120 )
@@ -3654,7 +3659,7 @@ void debugPrintText(int x, int y, const SDL_Rect& viewport, char const * const f
             SDL_Rect odest;
 			odest.x = dest.x;
 			odest.y = dest.y;
-            Image::draw(texid[(long int)font->userdata], font->w, font->h,
+            Image::draw(texid[(intptr_t)font->userdata], font->w, font->h,
                 &src, dest, viewport, 0xffffffff);
 			dest.x = odest.x + src.w;
 			dest.y = odest.y;

@@ -105,7 +105,7 @@ extern bool autoLimbReload;
 #include <time.h>
 #include <fcntl.h>
 #ifdef WINDOWS
-#include <WinSock2.h>
+#include <winsock2.h>
 #pragma comment(lib, "ws2_32.lib")
 #else
 #include <unistd.h>
@@ -121,9 +121,12 @@ extern bool autoLimbReload;
 #endif
 #define PATH_MAX 1024
 #include <windows.h>
+#ifdef GetObject
+#undef GetObject
+#endif
 #pragma warning ( push )
 #pragma warning( disable : 4091 ) // disable typedef warnings from dbghelp.h
-#include <Dbghelp.h>
+#include <dbghelp.h>
 #pragma warning( pop )
 #undef min
 #undef max
@@ -197,7 +200,9 @@ extern bool autoLimbReload;
 #define R_OK 4	// check for read permission
 
 #if _MSC_VER != 1900 //Don't need this if running visual studio 2015.
+#if defined(_MSC_VER) && !defined(__MINGW32__)
 #define snprintf _snprintf
+#endif
 #endif
 #define access _access
 #endif
@@ -900,6 +905,9 @@ extern char const *cursor_pencil[];
 extern char const *cursor_point[];
 extern char const *cursor_brush[];
 extern char const *cursor_fill[];
+extern char const *cursor_eraser[];
+extern char const *cursor_rect[];
+extern char const *cursor_circle[];
 
 GLuint create_shader(const char* filename, GLenum type);
 

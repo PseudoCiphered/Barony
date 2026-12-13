@@ -81,6 +81,7 @@ spellElement_t spellElement_slimeFire;
 spellElement_t spellElement_slimeTar;
 spellElement_t spellElement_slimeMetal;
 spellElement_t spellElement_slime_spray;
+spellElement_t spellElement_powerWordKill;
 std::map<int, spellElement_t> spellElementMap;
 
 spell_t spell_forcebolt;
@@ -142,6 +143,7 @@ spell_t spell_slime_water;
 spell_t spell_slime_fire;
 spell_t spell_slime_tar;
 spell_t spell_slime_metal;
+spell_t spell_power_word_kill;
 std::map<int, spell_t> spellMap;
 
 bool addSpell(int spell, int player, bool ignoreSkill)
@@ -346,6 +348,8 @@ bool addSpell(int spell, int player, bool ignoreSkill)
 			case SPELL_SLIME_METAL:
 				new_spell = copySpell(&spell_slime_metal);
 				break;
+			case SPELL_POWER_WORD_KILL:
+				new_spell = copySpell(&spell_power_word_kill);
 			default:
 				return false;
 		}
@@ -1246,9 +1250,24 @@ const char* spell_t::getSpellTierName()
 	{
 		return "V";
 	}
-	else if ( difficulty >= 100 )
+	else if ( difficulty >= 100 && difficulty < 120 )
 	{
 		return "VI";
+	}
+	else if ( difficulty >= 120 && difficulty < 140) {
+		return "VI";
+	}
+	else if ( difficulty >= 140 && difficulty < 160) {
+		return "VII";
+	}
+	else if ( difficulty >= 160 && difficulty < 180) {
+		return "VIII";
+	}
+	else if ( difficulty >= 180 && difficulty < 200) {
+		return "IX";
+	}
+	else if ( difficulty >= 200) {
+		return "X";
 	}
 	return "";
 }
@@ -1450,6 +1469,9 @@ spell_t* getSpellFromID(int ID)
 			break;
 		case SPELL_SLIME_METAL:
 			spell = &spell_slime_metal;
+			break;
+		case SPELL_POWER_WORD_KILL:
+			spell = &spell_power_word_kill;
 			break;
 		default:
 			break;

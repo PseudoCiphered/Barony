@@ -713,6 +713,9 @@ public:
 	//--ACTTRAP/PERMANENT
 	Sint32& pressurePlateTriggerType; //skill[3]
 
+	//--ON DEATH TRIGGER SKILL SHIT--//
+	Sint32& onDeathTriggerInvertPower;
+	Sint32& onDeathTriggerRadius;
 	enum PressurePlateTriggerTypes : int
 	{
 		PRESSURE_PLATE_DEFAULT_ALL,
@@ -1481,7 +1484,7 @@ void actTextSource(Entity* my);
 //checks if a sprite falls in certain sprite ranges
 
 static const int NUM_ITEM_STRINGS = ITEM_ENUM_MAX + 3;
-static const int NUM_ITEM_STRINGS_BY_TYPE = 236;
+static const int NUM_ITEM_STRINGS_BY_TYPE = 237;
 static const int NUM_EDITOR_TILES = 350;
 
 // furniture types.

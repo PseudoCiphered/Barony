@@ -52,6 +52,8 @@
 #include "ui/Image.hpp"
 #include "ui/MainMenu.hpp"
 #include "ui/LoadingScreen.hpp"
+#include "ui/ModCheatMenu.hpp"
+#include "tower.hpp"
 
 #include "UnicodeDecoder.h"
 
@@ -242,6 +244,210 @@ Uint32 uniqueLobbyKey = 0;
 DebugStatsClass DebugStats;
 Uint32 networkTickrate = 0;
 bool gameloopFreezeEntities = false;
+bool timeStopWorldFrozen = false; // true while any player has EFF_TIME_STOP active (see computeTimeStopWorldFrozen).
+
+static Uint32 timeStopWorldFrozenComputedTick = 0xFFFFFFFF;
+static bool computeTimeStopWorldFrozen()
+{
+	if ( timeStopWorldFrozenComputedTick == ticks )
+	{
+		return timeStopWorldFrozen;
+	}
+	timeStopWorldFrozenComputedTick = ticks;
+
+	bool wasFrozen = timeStopWorldFrozen;
+	timeStopWorldFrozen = false;
+	for ( int p = 0; p < MAXPLAYERS; ++p )
+	{
+		if ( stats[p] && stats[p]->getEffectActive(EFF_TIME_STOP) )
+		{
+			timeStopWorldFrozen = true;
+			break;
+		}
+	}
+	if ( timeStopWorldFrozen != wasFrozen )
+	{
+		printlog("[Timestop] world frozen: %d -> %d (tick %u)", wasFrozen, timeStopWorldFrozen, ticks); // DEBUG PROBE
+	}
+	return timeStopWorldFrozen;
+}
+
+// The original /entityfreeze (gameloopFreezeEntities) behavior whitelist.
+static bool entityInLegacyTickWhitelist(const Entity* entity)
+{
+	return entity->behavior == &actPlayer
+		|| entity->behavior == &actPlayerLimb
+		|| entity->behavior == &actDeathGhost
+		|| entity->behavior == &actHudWeapon
+		|| entity->behavior == &actHudShield
+		|| entity->behavior == &actHudAdditional
+		|| entity->behavior == &actHudAdditional2
+		|| entity->behavior == &actHudArrowModel
+		|| entity->behavior == &actLeftHandMagic
+		|| entity->behavior == &actRightHandMagic
+		|| entity->behavior == &actFlame;
+}
+
+// Charm/leader-lineage ally test (works for actMonster and NPC actPlayer followers alike).
+static bool statIsAllySide(const Stat* ms)
+{
+	if ( !ms )
+	{
+		return false;
+	}
+	if ( ms->monsterIsCharmed == 1 )
+	{
+		return true;
+	}
+
+	// followers/summons: walk the leader chain (up to 4 hops) looking for a real player
+	// or a charmed monster.
+	Uint32 leader = ms->leader_uid;
+	int hops = 0;
+	while ( leader != 0 && hops < 4 )
+	{
+		Entity* l = uidToEntity(leader);
+		if ( !l )
+		{
+			return false;
+		}
+		for ( int i = 0; i < MAXPLAYERS; ++i )
+		{
+			if ( players[i] && players[i]->entity == l )
+			{
+				return true;
+			}
+		}
+		if ( l->behavior == &actMonster )
+		{
+			Stat* ls = l->getStats();
+			if ( !ls )
+			{
+				return false;
+			}
+			if ( ls->monsterIsCharmed == 1 )
+			{
+				return true;
+			}
+			Uint32 nextLeader = ls->leader_uid;
+			if ( nextLeader == leader )
+			{
+				return false; // self-reference guard
+			}
+			leader = nextLeader;
+		}
+		else
+		{
+			return false;
+		}
+		++hops;
+	}
+	return false;
+}
+
+static bool entityIsAllySide(Entity* entity)
+{
+	for ( int i = 0; i < MAXPLAYERS; ++i )
+	{
+		if ( players[i] && players[i]->entity == entity )
+		{
+			return true;
+		}
+	}
+	if ( entity->behavior == &actMonster || entity->behavior == &actPlayer )
+	{
+		return statIsAllySide(entity->getStats());
+	}
+	return false;
+}
+
+// Projectiles and magic effect entities tick during time stop only when their
+// owner chain (up to 4 hops) reaches the player/ally side.
+static bool entityOwnedByAllySide(Entity* entity)
+{
+	Entity* cur = entity;
+	int hops = 0;
+	while ( cur && hops < 4 )
+	{
+		if ( entityIsAllySide(cur) )
+		{
+			return true;
+		}
+		cur = uidToEntity(cur->parent);
+		++hops;
+	}
+	return false;
+}
+
+// FX particles: like projectiles, but unowned particles (parent == 0) tick as
+// ambient effects. Most spell-FX spawners never set a parent — spawnMagicParticle()
+// even explicitly zeroes it — and a particle frozen mid-life hangs in the air
+// until the freeze ends, so unattributable FX should not freeze.
+static bool entityFxOwnedByAllySide(Entity* entity)
+{
+	if ( entity->parent == 0 )
+	{
+		return true;
+	}
+	return entityOwnedByAllySide(entity);
+}
+
+// Time-stop exemption: everything on the caster's side keeps ticking.
+static bool entityExemptFromTimeStop(Entity* entity)
+{
+	if ( entity->behavior == &actPlayer )
+	{
+		// real players always act; NPC actPlayer entities (followers) act only
+		// when ally-side — enemy NPCs and statue dummies freeze.
+		return entityIsAllySide(entity);
+	}
+	if ( entityInLegacyTickWhitelist(entity) )
+	{
+		// limbs, ghosts, HUD models, hand-magic, flames
+		return true;
+	}
+	if ( entity->behavior == &actMonster )
+	{
+		return statIsAllySide(entity->getStats());
+	}
+	if ( entity->behavior == &actMagicMissile
+		|| entity->behavior == &actArrow
+		|| entity->behavior == &actThrown
+		|| entity->behavior == &actMagiclightBall
+		|| entity->behavior == &actMagicParticle
+		|| entity->behavior == &actMagicParticleCircling2
+		|| entity->behavior == &actMagicParticleEnsembleCircling
+		|| entity->behavior == &actHUDMagicParticle
+		|| entity->behavior == &actHUDMagicParticleCircling
+		|| entity->behavior == &actRadiusMagic
+		|| entity->behavior == &actRadiusMagicBadge
+		|| entity->behavior == &actParticleTimer
+		|| entity->behavior == &actParticleWave
+		|| entity->behavior == &actParticleFloorMagic
+		|| entity->behavior == &actParticleAestheticOrbit
+		|| entity->behavior == &actParticleBolas
+		|| entity->behavior == &actParticleSapCenter
+		|| entity->behavior == &actParticleCharmMonster
+		|| entity->behavior == &actParticleCircle
+		|| entity->behavior == &actParticleDemesneDoor
+		|| entity->behavior == &actParticleDot
+		|| entity->behavior == &actParticleErupt
+		|| entity->behavior == &actParticleExplosionCharge
+		|| entity->behavior == &actParticleFollowerCommand
+		|| entity->behavior == &actParticlePinpointTarget
+		|| entity->behavior == &actParticleRock
+		|| entity->behavior == &actParticleRoot
+		|| entity->behavior == &actParticleSap
+		|| entity->behavior == &actParticleShadowTag
+		|| entity->behavior == &actParticleShatterEarth
+		|| entity->behavior == &actParticleShatterEarthRock
+		|| entity->behavior == &actParticleTest
+		|| entity->behavior == &actParticleVortex )
+	{
+		return entityOwnedByAllySide(entity);
+	}
+	return false;
+}
 Uint32 serverSchedulePlayerHealthUpdate = 0;
 Uint32 serverLastPlayerHealthUpdate = 0;
 Frame* cursorFrame = nullptr;
@@ -1381,7 +1587,7 @@ void gameLogic(void)
 									}
 
 									// lava bubbles
-									if ( lavatiles[map.tiles[index]] && !gameloopFreezeEntities )
+									if ( lavatiles[map.tiles[index]] && !gameloopFreezeEntities && !computeTimeStopWorldFrozen() )
 									{
 										if ( ticks % 40 == (y + x * map.height) % 40 && local_rng.rand() % 3 == 0 )
 										{
@@ -1722,22 +1928,22 @@ void gameLogic(void)
 					}
 					if ( entity->behavior != nullptr )
 					{
-						if ( gameloopFreezeEntities 
-							&& entity->behavior != &actPlayer
-							&& entity->behavior != &actPlayerLimb
-							&& entity->behavior != &actDeathGhost
-							&& entity->behavior != &actHudWeapon
-							&& entity->behavior != &actHudShield
-							&& entity->behavior != &actHudAdditional
-							&& entity->behavior != &actHudAdditional2
-							&& entity->behavior != &actHudArrowModel
-							&& entity->behavior != &actLeftHandMagic
-							&& entity->behavior != &actRightHandMagic
-							&& entity->behavior != &actFlame )
-						{
-							TimerExperiments::updateEntityInterpolationPosition(entity);
-							continue;
-						}
+						if ( computeTimeStopWorldFrozen() )
+							{
+								if ( !entityExemptFromTimeStop(entity) )
+								{
+									TimerExperiments::updateEntityInterpolationPosition(entity);
+									continue;
+								}
+							}
+						else if ( gameloopFreezeEntities )
+							{
+								if ( !entityInLegacyTickWhitelist(entity) )
+								{
+									TimerExperiments::updateEntityInterpolationPosition(entity);
+									continue;
+								}
+							}
 						int ox = -1;
 						int oy = -1;
 						auto t = std::chrono::high_resolution_clock::now();
@@ -1831,7 +2037,7 @@ void gameLogic(void)
 				    // when this flag is set, it's time to load the next level.
 					loadnextlevel = false;
 					loadedNextLevel = true;
-
+				
 					int totalFloorGold = 0;
 					int totalFloorItems = 0;
 					int totalFloorItemValue[MAXPLAYERS];
@@ -1939,7 +2145,7 @@ void gameLogic(void)
 							}
 						}
 					}
-
+					Tower::onFloorEnd(totalFloorMonsters, totalFloorGold, totalFloorItems, totalFloorItemValue);
 					// hack to fix these things from breaking everything...
 					for ( int i = 0; i < MAXPLAYERS; ++i )
 					{
@@ -2206,8 +2412,8 @@ void gameLogic(void)
 					    gameplayCustomManager.readFromFile();
 						if ( gameplayCustomManager.inUse() )
 						{
-							conductGameChallenges[CONDUCT_MODDED] = 1;
-							Mods::disableSteamAchievements = true;
+							conductGameChallenges[CONDUCT_MODDED] = 0;
+							Mods::disableSteamAchievements = false;
 						}
 					    textSourceScript.scriptVariables.clear();
 	                    updateLoadingScreen(10);
@@ -2216,8 +2422,9 @@ void gameLogic(void)
 					    int result = physfsLoadMapFile(currentlevel, mapseed, false, &checkMapHash);
 					    if (!verifyMapHash(map.filename, checkMapHash))
 					    {
-						    conductGameChallenges[CONDUCT_MODDED] = 1;
-						    Mods::disableSteamAchievements = true;
+						    conductGameChallenges[CONDUCT_MODDED] = 0;
+						    
+
 					    }
 	                    updateLoadingScreen(50);
 
@@ -2325,7 +2532,7 @@ void gameLogic(void)
 					{
 						messageLocalPlayers(MESSAGE_PROGRESSION, Language::get(711), map.name);
 					}
-
+					messageLocalPlayers(MESSAGE_PROGRESSION, Language::get(7002), Tower::getPower(players[clientnum]->entity->getStats()));
 					gameModeManager.Tutorial.showFirstTutorialCompletedPrompt = false;
 
 					if ( !secretlevel && result )
@@ -2598,7 +2805,7 @@ void gameLogic(void)
 						}
 						list_FreeAll(&tempFollowers[c]);
 					}
-
+					Tower::onFloorStart();
 					for ( c = 0; c < MAXPLAYERS; c++ )
 					{
 						Compendium_t::Events_t::onLevelChangeEvent(c, Compendium_t::Events_t::previousCurrentLevel, Compendium_t::Events_t::previousSecretlevel, prevmapname, playerDied[c]);
@@ -2896,8 +3103,7 @@ void gameLogic(void)
 				const int inventorySizeX = players[player]->inventoryUI.getSizeX();
 				auto& playerInventory = players[player]->inventoryUI;
 
-				if ( stats[player]->cloak && stats[player]->cloak->type == CLOAK_BACKPACK && stats[player]->cloak->status != BROKEN
-					&& (shouldInvertEquipmentBeatitude(stats[player]) ? abs(stats[player]->cloak->beatitude) >= 0 : stats[player]->cloak->beatitude >= 0) )
+				if ( playerHasInventoryExpansion(player) )
 				{
 					backpack_sizey[player] = playerInventory.DEFAULT_INVENTORY_SIZEY + playerInventory.getPlayerBackpackBonusSizeY();
 				}
@@ -3239,7 +3445,7 @@ void gameLogic(void)
 									}
 
 									// lava bubbles
-									if ( lavatiles[map.tiles[index]] && !gameloopFreezeEntities )
+									if ( lavatiles[map.tiles[index]] && !gameloopFreezeEntities && !computeTimeStopWorldFrozen() )
 									{
 										if ( ticks % 40 == (y + x * map.height) % 40 && local_rng.rand() % 3 == 0 )
 										{
@@ -3402,22 +3608,22 @@ void gameLogic(void)
 					}
 					if ( entity->behavior != nullptr )
 					{
-						if ( gameloopFreezeEntities
-							&& entity->behavior != &actPlayer
-							&& entity->behavior != &actDeathGhost
-							&& entity->behavior != &actPlayerLimb
-							&& entity->behavior != &actHudWeapon
-							&& entity->behavior != &actHudShield
-							&& entity->behavior != &actHudAdditional
-							&& entity->behavior != &actHudAdditional2
-							&& entity->behavior != &actHudArrowModel
-							&& entity->behavior != &actLeftHandMagic
-							&& entity->behavior != &actRightHandMagic
-							&& entity->behavior != &actFlame )
-						{
-							TimerExperiments::updateEntityInterpolationPosition(entity);
-							continue;
-						}
+						if ( computeTimeStopWorldFrozen() )
+							{
+								if ( !entityExemptFromTimeStop(entity) )
+								{
+									TimerExperiments::updateEntityInterpolationPosition(entity);
+									continue;
+								}
+							}
+						else if ( gameloopFreezeEntities )
+							{
+								if ( !entityInLegacyTickWhitelist(entity) )
+								{
+									TimerExperiments::updateEntityInterpolationPosition(entity);
+									continue;
+								}
+							}
 						if ( !gamePaused || (multiplayer && !client_disconnected[0]) )
 						{
 							(*entity->behavior)(entity);
@@ -3641,8 +3847,7 @@ void gameLogic(void)
 			auto& playerInventory = players[clientnum]->inventoryUI;
 			const int inventorySizeX = playerInventory.getSizeX();
 			int backpack_sizey = playerInventory.DEFAULT_INVENTORY_SIZEY;
-			if ( stats[clientnum]->cloak && stats[clientnum]->cloak->type == CLOAK_BACKPACK && stats[clientnum]->cloak->status != BROKEN
-				&& (shouldInvertEquipmentBeatitude(stats[clientnum]) ? abs(stats[clientnum]->cloak->beatitude) >= 0 : stats[clientnum]->cloak->beatitude >= 0) )
+			if ( playerHasInventoryExpansion(clientnum) )
 			{
 				backpack_sizey += playerInventory.getPlayerBackpackBonusSizeY();
 			}
@@ -4343,6 +4548,21 @@ bool handleEvents(void)
 			        else if (demo_mode == DemoMode::PLAYING) {
 			            break;
 			        }
+			    }
+				// if ( event.key.keysym.sym == SDLK_F10 )
+			    // {
+			    //     ModCheatCommands::loadNextFloor(-1);
+			    //     break;
+			    // }
+			    if ( event.key.keysym.sym == SDLK_F9 )
+			    {
+			        toggleModCheatMenu();
+			        break;
+			    }
+				if ( event.key.keysym.sym == SDLK_F7 )
+			    {
+			        ModCheatCommands::tryRevive();
+					break;
 			    }
 				if ( command )
 				{
@@ -7983,8 +8203,11 @@ int main(int argc, char** argv)
 				ingameHud();
 				Compendium_t::updateTooltip();
 
-                static ConsoleVariable<bool> showConsumeMouseInputs("/debug_consume_mouse", false);
-                if (!framesProcResult.usable) {
+				// Mod Cheat Menu: update/handle input when open
+				updateModCheatMenuExample();
+
+				static ConsoleVariable<bool> showConsumeMouseInputs("/debug_consume_mouse", false);
+				if (!framesProcResult.usable) {
 				    if (*showConsumeMouseInputs) {
 				        printText(font8x8_bmp, 16, 16, "eating mouse input");
 				    }
@@ -8152,6 +8375,9 @@ int main(int argc, char** argv)
 			}
 
 			UIToastNotificationManager.drawNotifications(MainMenu::isCutsceneActive(), false);
+
+		// Mod Cheat Menu: draw HUD/UI overlay when open
+		drawModCheatMenuExample();
 
 #ifdef USE_THEORA_VIDEO
 			for ( int i = 0; i < MAXPLAYERS; ++i )

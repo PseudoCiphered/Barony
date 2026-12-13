@@ -8734,8 +8734,10 @@ void doNewGame(bool makeHighscore) {
 	gameplayCustomManager.readFromFile();
 	if ( gameplayCustomManager.inUse() )
 	{
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		
+
+
+		Mods::disableSteamAchievements = false;
 	}
 	textSourceScript.scriptVariables.clear();
 
@@ -9021,7 +9023,7 @@ void doNewGame(bool makeHighscore) {
 				loadMap(fullMapName.c_str(), &map, map.entities, map.creatures, &checkMapHash);
 				if ( !verifyMapHash(fullMapName.c_str(), checkMapHash) )
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
 				}
 			}
 			else
@@ -9029,8 +9031,8 @@ void doNewGame(bool makeHighscore) {
 				physfsLoadMapFile(currentlevel, mapseed, false, &checkMapHash);
 				if (!verifyMapHash(map.filename, checkMapHash))
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
-					Mods::disableSteamAchievements = true;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
+					Mods::disableSteamAchievements = false;
 				}
 
 				if ( quickStartPortal && !strcmp(map.name, "Start Map") && currentlevel == 0 )
@@ -9053,8 +9055,8 @@ void doNewGame(bool makeHighscore) {
 				loadMap(fullMapName.c_str(), &map, map.entities, map.creatures, &checkMapHash);
 				if (!verifyMapHash(fullMapName.c_str(), checkMapHash))
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
-					Mods::disableSteamAchievements = true;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
+					Mods::disableSteamAchievements = false;
 				}
 			}
 			else
@@ -9424,7 +9426,7 @@ void doNewGame(bool makeHighscore) {
 				loadMap(fullMapName.c_str(), &map, map.entities, map.creatures, &checkMapHash);
 				if ( !verifyMapHash(fullMapName.c_str(), checkMapHash) )
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
 				}
 			}
 			else
@@ -9432,8 +9434,8 @@ void doNewGame(bool makeHighscore) {
 				physfsLoadMapFile(currentlevel, mapseed, false, &checkMapHash);
 				if (!verifyMapHash(map.filename, checkMapHash))
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
-					Mods::disableSteamAchievements = true;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
+					Mods::disableSteamAchievements = false;
 				}
 
 				if ( quickStartPortal && !strcmp(map.name, "Start Map") && currentlevel == 0 )
@@ -9456,8 +9458,8 @@ void doNewGame(bool makeHighscore) {
 				loadMap(fullMapName.c_str(), &map, map.entities, map.creatures, &checkMapHash);
 				if (!verifyMapHash(fullMapName.c_str(), checkMapHash))
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
-					Mods::disableSteamAchievements = true;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
+					Mods::disableSteamAchievements = false;
 				}
 			}
 			else
@@ -12936,7 +12938,7 @@ void buttonGamemodsStartModdedGame(button_t* my)
 //
 //	if ( physfsIsMapLevelListModded() )
 //	{
-//		Mods::disableSteamAchievements = true;
+//		Mods::disableSteamAchievements = false;
 //	}
 //	else
 //	{

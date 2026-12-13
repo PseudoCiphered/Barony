@@ -29,6 +29,7 @@
 #include "../book.hpp"
 #include "../ui/MainMenu.hpp"
 
+
 #include <assert.h>
 
 const Uint32 playerColor(int index, bool colorblind, bool ally)
@@ -22858,10 +22859,17 @@ bool getSlotFrameXYFromMousePos(const int player, int& outx, int& outy, bool spe
 	if ( players[player]->inventoryUI.frame && !spells 
 		&& players[player]->inventory_mode == INVENTORY_MODE_ITEM )
 	{
+		// a bag of holding may not be placed into the expanded backpack slots;
+		// it always stays in the main inventory grid.
+		const bool draggedItemIsBagOfHolding = itemIsBagOfHolding(inputs.getUIInteraction(player)->selectedItem);
 		for ( int x = 0; x < players[player]->inventoryUI.getSizeX(); ++x )
 		{
 			for ( int y = Player::Inventory_t::DOLL_ROW_1; y < players[player]->inventoryUI.getSizeY(); ++y )
 			{
+				if ( draggedItemIsBagOfHolding && y >= players[player]->inventoryUI.DEFAULT_INVENTORY_SIZEY )
+				{
+					continue; // backpack rows are off-limits for bags of holding.
+				}
 				auto slotFrame = players[player]->inventoryUI.getInventorySlotFrame(x, y);
 				if ( !slotFrame )
 				{

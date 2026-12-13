@@ -12138,10 +12138,7 @@ bool Player::Inventory_t::moveItemToFreeInventorySlot(Item* item)
 	{
 		if ( multiplayer != CLIENT )
 		{
-			if ( stats[player.playernum]->cloak
-				&& stats[player.playernum]->cloak->type == CLOAK_BACKPACK 
-				&& stats[player.playernum]->cloak->status != BROKEN
-				&& (shouldInvertEquipmentBeatitude(stats[player.playernum]) ? abs(stats[player.playernum]->cloak->beatitude) >= 0 : stats[player.playernum]->cloak->beatitude >= 0) )
+			if ( playerHasInventoryExpansion(player.playernum) )
 			{
 				setSizeY(DEFAULT_INVENTORY_SIZEY + getPlayerBackpackBonusSizeY());
 			}
@@ -12152,10 +12149,7 @@ bool Player::Inventory_t::moveItemToFreeInventorySlot(Item* item)
 			{
 				return false;
 			}
-			if ( stats[player.playernum]->cloak 
-				&& stats[player.playernum]->cloak->type == CLOAK_BACKPACK
-				&& stats[player.playernum]->cloak->status != BROKEN
-				&& (shouldInvertEquipmentBeatitude(stats[player.playernum]) ? abs(stats[player.playernum]->cloak->beatitude) >= 0 : stats[player.playernum]->cloak->beatitude >= 0) )
+			if ( playerHasInventoryExpansion(player.playernum) )
 			{
 				setSizeY(DEFAULT_INVENTORY_SIZEY + getPlayerBackpackBonusSizeY());
 			}
@@ -12216,7 +12210,8 @@ bool Player::Inventory_t::moveItemToFreeInventorySlot(Item* item)
 		foundaspot = false;
 
 		// backpack sorting, sort into here as last priority.
-		if ( x > getSizeX() - 1 && getSizeY() > DEFAULT_INVENTORY_SIZEY )
+		// (bags of holding may not occupy the expanded backpack slots)
+		if ( x > getSizeX() - 1 && getSizeY() > DEFAULT_INVENTORY_SIZEY && item->type != TOOL_BAG_OF_HOLDING )
 		{
 			x = 0;
 			foundaspot = false;
@@ -12412,7 +12407,8 @@ void sortInventoryItemsOfType(int player, int categoryInt, bool sortRightToLeft)
 				}
 
 				// backpack sorting, sort into here as last priority.
-				if ( (x < 0 || x > players[player]->inventoryUI.getSizeX() - 1) && players[player]->inventoryUI.getSizeY() > players[player]->inventoryUI.DEFAULT_INVENTORY_SIZEY )
+				// (bags of holding may not occupy the expanded backpack slots)
+				if ( (x < 0 || x > players[player]->inventoryUI.getSizeX() - 1) && players[player]->inventoryUI.getSizeY() > players[player]->inventoryUI.DEFAULT_INVENTORY_SIZEY && itemBeingSorted->type != TOOL_BAG_OF_HOLDING )
 				{
 					foundaspot = false;
 					notfree = false;

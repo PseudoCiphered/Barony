@@ -26,8 +26,22 @@
 # (To distribute this file outside of CMake, substitute the full
 #  License text for the above reference.)
 
-find_package(PkgConfig QUIET)
-pkg_check_modules(PC_SDL2_NET QUIET SDL2_net)
+if(NOT MINGW)
+    find_package(PkgConfig QUIET)
+    pkg_check_modules(PC_SDL2_NET QUIET SDL2_net)
+endif()
+
+# Barony MinGW: use the locally cross-compiled SDL2_net, never host pkg-config.
+if(MINGW)
+    set(_BARONY_MINGW_SDL2_NET_ROOT "${CMAKE_SOURCE_DIR}/../deps/SDL2_net-mingw64")
+    if(EXISTS "${_BARONY_MINGW_SDL2_NET_ROOT}/include/SDL2/SDL_net.h" AND
+       EXISTS "${_BARONY_MINGW_SDL2_NET_ROOT}/lib/libSDL2_net.dll.a")
+        set(SDL2_NET_INCLUDE_DIR "${_BARONY_MINGW_SDL2_NET_ROOT}/include/SDL2"
+            CACHE PATH "SDL2_net include directory for MinGW" FORCE)
+        set(SDL2_NET_LIBRARY "${_BARONY_MINGW_SDL2_NET_ROOT}/lib/libSDL2_net.dll.a"
+            CACHE FILEPATH "SDL2_net import library for MinGW" FORCE)
+    endif()
+endif()
 
 find_path(SDL2_NET_INCLUDE_DIR
   NAMES SDL_net.h

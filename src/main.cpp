@@ -387,7 +387,8 @@ bool darkmap = false;
 bool skipintro = true;
 bool broadcast = false;
 bool nohud = false;
-bool noclip = false, godmode = false, buddhamode = false;
+bool noclip = false, godmode = false, buddhamode = false, betterGodMode = false, infMana = false, bypassCost = false, allowSaveDeletion = false, disableHunger = false, shardOfVitality = false;
+int goldAmount = 0;
 bool everybodyfriendly = false;
 bool combat = false, combattoggle = false;
 bool assailant[MAXPLAYERS];
@@ -443,7 +444,7 @@ char mapflagtext[MAPFLAGTEXTS][32];
 char spriteProperties[32][128];
 char tmpSpriteProperties[32][128];
 int editproperty = 0;
-SDL_Cursor* cursorArrow, *cursorPencil, *cursorPoint, *cursorBrush, *cursorSelect, *cursorFill;
+SDL_Cursor* cursorArrow, *cursorPencil, *cursorPoint, *cursorBrush, *cursorSelect, *cursorFill, *cursorEraser, *cursorRect, *cursorCircle;
 int* palette;
 
 // video definitions

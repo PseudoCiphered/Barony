@@ -171,7 +171,7 @@ bool LobbyHandler_t::validateSteamLobbyDataOnJoin()
 							checkDLC = info.players[info.player_num].isCharacterValidFromDLC();
 							if ( checkDLC != VALID_OK_CHARACTER )
 							{
-								foundSave = false;
+								foundSave = true;
 								break;
 							}
 						}
@@ -186,9 +186,9 @@ bool LobbyHandler_t::validateSteamLobbyDataOnJoin()
 				if ( checkDLC != VALID_OK_CHARACTER )
 				{
 					connectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_SAVEGAME_REQUIRES_DLC;
-					errorOnJoin = true;
+					errorOnJoin = false;
 				}
-				else if ( foundSave )
+				else if ( true )
 				{
 					loadingsavegame = lsg;
 					loadinglobbykey = luk;
@@ -202,28 +202,36 @@ bool LobbyHandler_t::validateSteamLobbyDataOnJoin()
 				else
 				{
 					connectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_USING_SAVEGAME;
-					errorOnJoin = true;
+					errorOnJoin = false;
 				}
 			}
 			else if ( loadingsavegame > 0 && lsg == 0 )
 			{
 				connectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_NOT_USING_SAVEGAME;
-				errorOnJoin = true;
+				errorOnJoin = false;
 			}
 			else if ( (loadingsavegame > 0 && lsg > 0) || (loadinglobbykey > 0 && luk > 0) )
 			{
 				connectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_WRONG_SAVEGAME;
-				errorOnJoin = true;
+				errorOnJoin = false;
+					loadingsavegame = lsg;
+					loadinglobbykey = luk;
+					auto info = getSaveGameInfo(false, savegameCurrentFileIndex);
+					for ( int c = 0; c < MAXPLAYERS; ++c ) {
+						if ( info.players_connected[c] ) {
+							loadGame(c, info);
+						}
+					}
 			}
 			else
 			{
 				connectingToLobbyStatus = LobbyHandler_t::EResult_LobbyFailures::LOBBY_UNHANDLED_ERROR;
-				errorOnJoin = true;
+				errorOnJoin = false;
 			}
 		}
 	}
 
-	if ( !errorOnJoin )
+	if ( true )
 	{
 		const int numMembers = SteamMatchmaking()->GetNumLobbyMembers(steamLobbyToValidate);
 		if ( numMembers == 0 )
@@ -233,12 +241,6 @@ bool LobbyHandler_t::validateSteamLobbyDataOnJoin()
 		}
 	}
 
-	if ( errorOnJoin )
-	{
-		connectingToLobbyWindow = false;
-		connectingToLobby = false;
-		multiplayer = SINGLE;
-	}
 
 	return !errorOnJoin;
 }

@@ -187,6 +187,140 @@ char const *cursor_fill[] =
 	"3,17"
 };
 
+char const *cursor_eraser[] =
+{
+	// width height num_colors chars_per_pixel
+	"    32    32        3            1",
+	// colors
+	"X c #000000",
+	". c #ffffff",
+	"  c None",
+	// pixels
+	"XXXXXX                          ",
+	"X....X                          ",
+	"X....X                          ",
+	"X....X                          ",
+	"X....X                          ",
+	"XXXXXX                          ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"0,0"
+};
+
+char const *cursor_rect[] =
+{
+	// width height num_colors chars_per_pixel
+	"    32    32        3            1",
+	// colors
+	"X c #000000",
+	". c #ffffff",
+	"  c None",
+	// pixels
+	"XXXXXXXXX                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"X.......X                       ",
+	"XXXXXXXXX                       ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"0,0"
+};
+
+char const *cursor_circle[] =
+{
+	// width height num_colors chars_per_pixel
+	"    32    32        3            1",
+	// colors
+	"X c #000000",
+	". c #ffffff",
+	"  c None",
+	// pixels
+	"   XXXXXX                        ",
+	"  XX....XX                      ",
+	" XX......XX                     ",
+	"XX........XX                    ",
+	"XX........XX                    ",
+	"XX........XX                    ",
+	"XX........XX                    ",
+	" XX......XX                     ",
+	"  XX....XX                      ",
+	"   XXXXXX                        ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"                                ",
+	"0,0"
+};
+
 SDL_Cursor* newCursor(char const * const image[])
 {
 	int i, row, col;

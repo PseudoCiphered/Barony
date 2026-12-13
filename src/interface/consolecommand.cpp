@@ -3263,6 +3263,29 @@ namespace ConsoleCommands {
 		gameloopFreezeEntities = !gameloopFreezeEntities;
 		});
 
+	static ConsoleCommand ccmd_timestop("/timestop", "toggle time stop on the local player (cheat)", []CCMD{
+		if (!(svFlags & SV_FLAG_CHEATS))
+		{
+			messagePlayer(clientnum, MESSAGE_MISC, Language::get(277));
+			return;
+		}
+		if ( players[clientnum] && players[clientnum]->entity )
+		{
+			Stat* myStats = players[clientnum]->entity->getStats();
+			if ( myStats && myStats->getEffectActive(EFF_TIME_STOP) )
+			{
+				myStats->clearEffect(EFF_TIME_STOP);
+				myStats->EFFECTS_TIMERS[EFF_TIME_STOP] = 0;
+				messagePlayer(clientnum, MESSAGE_MISC, "Time stop ended.");
+			}
+			else if ( myStats )
+			{
+				players[clientnum]->entity->setEffect(EFF_TIME_STOP, true, 30 * TICKS_PER_SECOND, true);
+				messagePlayer(clientnum, MESSAGE_MISC, "Time stop! The world holds its breath.");
+			}
+		}
+	});
+
 	static ConsoleCommand ccmd_tickrate("/tickrate", "set game tick rate", []CCMD{
 		if (argc < 2)
 		{
@@ -5339,11 +5362,7 @@ namespace ConsoleCommands {
 						coord += (std::to_string(y));
 						coord += ("], ");
 
-						if ( entity->sprite == 21 )
-						{
-							printlog("Map: %s Chest: Locked: %d Mimic: %d", f.c_str(), entity->chestLocked, entity->chestMimicChance);
-						}
-						else if ( entity->sprite == 9 )
+						if ( entity->sprite == 9 )
 						{
 							loot.push_back(coord + "gold");
 						}

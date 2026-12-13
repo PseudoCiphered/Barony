@@ -356,7 +356,7 @@ public:
 	bool itemEffectUsingSpellbook;
 	int itemEffectItemType;
 	int itemEffectItemBeatitude;
-
+	
 	// Tinkering
 	enum TinkeringFilter
 	{
@@ -422,6 +422,7 @@ public:
 		itemfxGUI(*this),
 		assistShrineGUI(*this),
 		mailboxGUI(*this)
+
 	{
 		tinkeringTotalItems.first = nullptr;
 		tinkeringTotalItems.last = nullptr;
@@ -440,7 +441,7 @@ public:
 	void rebuildGUIInventory();
 	bool shouldDisplayItemInGUI(Item* item);
 	bool executeOnItemClick(Item* item);
-
+	void openEnchantWeaponGUIBypass();
 	// repair menu funcs
 	void repairItem(Item* item);
 	bool isItemRepairable(const Item* item, int repairScroll);
@@ -1422,6 +1423,7 @@ public:
 	};
 	AlchemyGUI_t alchemyGUI;
 };
+
 extern GenericGUIMenu GenericGUI[MAXPLAYERS];
 
 /*

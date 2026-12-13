@@ -254,7 +254,43 @@ bool spellEffectDominate(Entity& my, spellElement_t& element, Entity& caster, En
 	spawnMagicEffectParticles(hit.entity->x, hit.entity->y, hit.entity->z, my.sprite);
 	return true;
 }
+bool spellEffectPowerWordKill(Entity& my, spellElement_t& element, Entity& caster, Entity* parent)
+{
+	if ( !hit.entity )
+	{
+		return false;
+	}
 
+	if ( (hit.entity->behavior != &actMonster && hit.entity->behavior != &actPlayer) || hit.entity->isInertMimic())
+	{
+		return false;
+	}
+
+	Stat* hitstats = hit.entity->getStats();
+	if ( !hitstats )
+	{
+		return false;
+	}
+
+	playSoundEntity(hit.entity, 174, 64); // sound effect.
+
+	if ( parent )
+	{
+		if ( multiplayer == SERVER )
+		{
+			serverUpdateEntitySkill(hit.entity, 42); // need fix
+		}
+
+		if ( hit.entity->getStats() )
+		{
+			hit.entity->getStats()->HP = 0;
+		}
+
+	}
+
+	spawnMagicEffectParticles(hit.entity->x, hit.entity->y, hit.entity->z, my.sprite);
+	return true;
+}
 void spellEffectAcid(Entity& my, spellElement_t& element, Entity* parent, int damage, int resistance)
 {
 	playSoundEntity(&my, 173, 128);

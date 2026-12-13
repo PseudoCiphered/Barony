@@ -16,6 +16,7 @@ list(APPEND GAME_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/net.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/game.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/stat.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/tower.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/acttorch.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/actplayer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/actmonster.cpp"
@@ -115,6 +116,10 @@ list(APPEND GAME_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/monster_duck.cpp"
 )
 
+list(APPEND GAME_SOURCES
+	"${CMAKE_CURRENT_SOURCE_DIR}/ui/ModCheatMenu.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/ui/ModCheatMenuExample.cpp"
+)
 list(APPEND EDITOR_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/init.cpp"
@@ -130,6 +135,8 @@ list(APPEND EDITOR_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/files.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/editor.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/editor_mcp.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/editor_ui.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/entity_shared.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/stat_editor.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/stat_shared.cpp"

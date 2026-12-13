@@ -545,6 +545,8 @@ typedef enum ItemType
 	SPELLBOOK_SANCTUARY,
 	SPELLBOOK_HOLY_BEAM,
 	SPELLBOOK_DOMINATE,
+	TOOL_BAG_OF_HOLDING,
+	SPELLBOOK_TIME_STOP,
 	ITEM_ENUM_MAX
 } ItemType;
 const int NUMITEMS = ITEM_ENUM_MAX;
@@ -921,6 +923,9 @@ void getItemEmptySlotStackingBehavior(const int player, Item& itemToCheck, int& 
 Item* itemPickup(int player, Item* item, Item* addToSpecificInventoryItem = nullptr, bool forceNewStack = false);
 bool itemIsEquipped(const Item* item, int player);
 bool shouldInvertEquipmentBeatitude(const Stat* wielder);
+bool playerHasBagOfHolding(const int player);
+bool playerHasInventoryExpansion(const int player);
+bool itemIsBagOfHolding(const Item* item);
 bool isItemEquippableInShieldSlot(const Item* item);
 bool itemIsConsumableByAutomaton(const Item& item);
 

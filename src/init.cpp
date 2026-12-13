@@ -46,9 +46,11 @@
 #include "ui/Frame.hpp"
 #include "ui/Button.hpp"
 #include "ui/LoadingScreen.hpp"
+
 #ifndef EDITOR
 #include "mod_tools.hpp"
 #include "ui/MainMenu.hpp"
+#include "ui/ModCheatMenu.hpp"
 #include "interface/consolecommand.hpp"
 static ConsoleVariable<bool> cvar_sdl_disablejoystickrawinput("/sdl_joystick_rawinput_disable", false, "disable SDL rawinput for gamepads (helps SDL_HapticOpen())");
 #endif
@@ -524,6 +526,11 @@ int initApp(char const * const title, int fullscreen)
 
 	// init new ui engine
 	Frame::guiInit();
+	
+	#ifndef EDITOR
+	modCheatMenu.init();
+	initModCheatMenu(); // From ModCheatMenuExample.cpp
+	#endif
 
 	// create player classes
 	// TODO/FIXME: why isn't this in initGame? why is it in init.cpp?
@@ -1001,6 +1008,7 @@ int Language::loadLanguage(char const * const lang, bool forceLoadBaseDirectory)
 			{
 				if (data[0] != '\n' && data[0] != '\r' && data[0] != '#')
 				{
+					line++;
 					break;
 				}
 			}
@@ -1062,6 +1070,13 @@ int Language::reloadLanguage()
 		if ( langRealDir != BASE_DATA_DIR )
 		{
 			loadLanguage("en", true); // force load the base directory first, then modded paths later.
+		}
+		else
+		{
+			// base directory is already loaded (e.g. editor loads it before calling initApp);
+			// clear the stale entries so the reload below doesn't report every entry as duplicate.
+			entries.clear();
+			tmpEntries.clear();
 		}
 	}
 	return loadLanguage(languageCode.c_str(), false);

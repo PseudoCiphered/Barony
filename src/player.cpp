@@ -5560,9 +5560,7 @@ const int Player::Inventory_t::getPlayerItemInventoryY() const
 	{
 		return y;
 	}
-	if ( stats[player.playernum]->cloak
-		&& stats[player.playernum]->cloak->type == CLOAK_BACKPACK && stats[player.playernum]->cloak->status != BROKEN
-		&& (shouldInvertEquipmentBeatitude(stats[player.playernum]) ? abs(stats[player.playernum]->cloak->beatitude) >= 0 : stats[player.playernum]->cloak->beatitude >= 0) )
+	if ( playerHasInventoryExpansion(player.playernum) )
 	{
 		y = DEFAULT_INVENTORY_SIZEY + 2;
 	}

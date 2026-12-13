@@ -1,3 +1,4 @@
+#include <cmath>
 /*-------------------------------------------------------------------------------
 
 	BARONY
@@ -209,7 +210,8 @@ Item* newItem(const ItemType type, const Status status, const Sint16 beatitude, 
 	item->type = (type >= 0 && type < NUMITEMS) ? type : ItemType::GEM_ROCK;
 	item->status = (int)status < Status::BROKEN ?
 		Status::BROKEN : ((int)status > EXCELLENT ? EXCELLENT : status);
-	item->beatitude = std::min(std::max((Sint16)-100, beatitude), (Sint16)100);
+	// item->beatitude = std::min(std::max((Sint16)-100, beatitude), (Sint16)100);
+	item->beatitude = beatitude;
 	item->count = std::max(count, (Sint16)1);
 	item->appearance = appearance;
 	item->identified = identified;
@@ -3312,6 +3314,7 @@ void useItem(Item* item, const int player, Entity* usedBy, bool unequipForDroppi
 		case SPELLBOOK_SANCTUARY:
 		case SPELLBOOK_HOLY_BEAM:
 		case SPELLBOOK_DOMINATE:
+		case SPELLBOOK_TIME_STOP:
 			item_Spellbook(item, player);
 			break;
 		case TOME_SORCERY:
@@ -3607,6 +3610,11 @@ void useItem(Item* item, const int player, Entity* usedBy, bool unequipForDroppi
 					consumeItem(item, player);
 				}
 			}
+			break;
+		case TOOL_BAG_OF_HOLDING:
+			// passive item: the inventory expansion it provides is applied by the per-tick
+			// inventory size sync (see playerHasInventoryExpansion / getPlayerItemInventoryY).
+			// Nothing to "use".
 			break;
 		default:
 			printlog("error: item %d used, but it has no use case!\n", static_cast<int>(item->type));
@@ -4588,6 +4596,49 @@ bool itemIsEquipped(const Item* const item, const int player)
 	}
 
 	return false;
+}
+
+bool playerHasBagOfHolding(const int player)
+{
+	if ( player < 0 || !stats[player] )
+	{
+		return false;
+	}
+
+	for ( node_t* node = stats[player]->inventory.first; node != nullptr; node = node->next )
+	{
+		Item* item = (Item*)node->element;
+		if ( item && item->type == TOOL_BAG_OF_HOLDING )
+		{
+			return true; // the first bag of holding found is the only one that counts; they do not stack.
+		}
+	}
+
+	return false;
+}
+
+bool itemIsBagOfHolding(const Item* const item)
+{
+	return item && item->type == TOOL_BAG_OF_HOLDING;
+}
+
+bool playerHasInventoryExpansion(const int player)
+{
+	if ( player < 0 || !stats[player] )
+	{
+		return false;
+	}
+
+	// a working backpack cloak in the cloak slot...
+	if ( stats[player]->cloak
+		&& stats[player]->cloak->type == CLOAK_BACKPACK && stats[player]->cloak->status != BROKEN
+		&& (shouldInvertEquipmentBeatitude(stats[player]) ? abs(stats[player]->cloak->beatitude) >= 0 : stats[player]->cloak->beatitude >= 0) )
+	{
+		return true;
+	}
+
+	// ...or a bag of holding carried anywhere in the inventory (no equipping required).
+	return playerHasBagOfHolding(player);
 }
 
 /*-------------------------------------------------------------------------------

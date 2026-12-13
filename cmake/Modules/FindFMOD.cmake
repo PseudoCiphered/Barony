@@ -23,26 +23,59 @@ FIND_PATH(FMOD_INCLUDE_DIR
   /opt/local/include/fmodstudio/
   /opt/include/
   /opt/include/fmodstudio/
+  ${CMAKE_SOURCE_DIR}/../deps/include/
 )
 
-FIND_LIBRARY(FMOD_LIBRARY
-  NAMES fmod libfmod fmod_vc
-  PATHS
-  IF (APPLE)
-    $ENV{FMOD_DIR}/api/core/lib/
-  ELSE (APPLE)
-    $ENV{FMOD_DIR}/api/core/lib/x86_64/
-  ENDIF (APPLE)
-  /usr/local/lib64
-  /usr/local/lib
-  /usr/lib64
-  /usr/lib
-  /opt/local/lib64
-  /opt/local/lib
-  /opt/lib64
-  /opt/lib
-  /usr/freeware/lib64
-)
+# Select a library built for the active target platform. Do not let a cached
+# Windows DLL/import library leak into a native Linux build.
+if(WIN32)
+  FIND_LIBRARY(FMOD_LIBRARY
+    NAMES fmod64 fmod libfmod fmod_vc
+    PATHS
+      "$ENV{FMOD_DIR}/api/core/lib/x86_64/"
+      "$ENV{FMOD_DIR}/api/core/lib/"
+      "${CMAKE_SOURCE_DIR}/../deps/lib/"
+      /usr/local/lib64
+      /usr/local/lib
+  )
+elseif(APPLE)
+  FIND_LIBRARY(FMOD_LIBRARY
+    NAMES fmod libfmod fmodL
+    PATHS
+      "$ENV{FMOD_DIR}/api/core/lib/"
+      "${CMAKE_SOURCE_DIR}/../deps/lib/"
+      /usr/local/lib64
+      /usr/local/lib
+      /opt/local/lib
+  )
+else()
+  # On native Linux, reject cached Windows paths and search only ELF-friendly
+  # library suffixes. The Barony deps/lib copy is preferred; the FMOD SDK path
+  # and standard Linux locations remain supported.
+  if(FMOD_LIBRARY AND NOT "${FMOD_LIBRARY}" MATCHES "\\.so([.][0-9]+)*$")
+    unset(FMOD_LIBRARY CACHE)
+    unset(FMOD_LIBRARY)
+  endif()
+  set(_BARONY_SAVED_FMOD_SUFFIXES "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+  set(CMAKE_FIND_LIBRARY_SUFFIXES ".so" ".a")
+  FIND_LIBRARY(FMOD_LIBRARY
+    NAMES fmodL fmod
+    PATHS
+      "${CMAKE_SOURCE_DIR}/../deps/lib/"
+      "$ENV{FMOD_DIR}/api/core/lib/x86_64/"
+      "$ENV{FMOD_DIR}/api/core/lib/"
+      /usr/local/lib64
+      /usr/local/lib
+      /usr/lib64
+      /usr/lib
+      /opt/local/lib64
+      /opt/local/lib
+      /opt/lib64
+      /opt/lib
+  )
+  set(CMAKE_FIND_LIBRARY_SUFFIXES "${_BARONY_SAVED_FMOD_SUFFIXES}")
+  unset(_BARONY_SAVED_FMOD_SUFFIXES)
+endif()
 
 if (FMOD_LIBRARY)
   MESSAGE(STATUS "Found FMOD_LIBRARY: ${FMOD_LIBRARY}")

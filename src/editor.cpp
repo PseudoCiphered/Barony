@@ -12,6 +12,8 @@
 #include "main.hpp"
 #include "draw.hpp"
 #include "editor.hpp"
+#include "editor_ui.hpp"
+#include "editor_mcp.hpp"
 #include "entity.hpp"
 #include "items.hpp"
 #include "player.hpp"
@@ -19,7 +21,62 @@
 #include "files.hpp"
 #include "init.hpp"
 #include "mod_tools.hpp"
+
 #include <sys/stat.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <array>
+#include <deque>
+#include <map>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+static void editorDrawWindow(int x1, int y1, int x2, int y2)
+{
+    if (!useModernEditorUI)
+    {
+        drawWindow(x1, y1, x2, y2);
+        return;
+    }
+    SDL_Rect rect = { x1, y1, std::max(0, x2 - x1), std::max(0, y2 - y1) };
+    drawRect(&rect, makeColorRGB(18, 22, 28), 248);
+    SDL_Rect inner = { x1 + 1, y1 + 1, std::max(0, x2 - x1 - 2), std::max(0, y2 - y1 - 2) };
+    drawRect(&inner, makeColorRGB(27, 32, 40), 248);
+    SDL_Rect top = { x1 + 1, y1 + 1, std::max(0, x2 - x1 - 2), 2 };
+    drawRect(&top, makeColorRGB(177, 126, 67), 255);
+}
+
+static void editorDrawWindowFancy(int x1, int y1, int x2, int y2)
+{
+    if (!useModernEditorUI)
+    {
+        drawWindowFancy(x1, y1, x2, y2);
+        return;
+    }
+    editorDrawWindow(x1, y1, x2, y2);
+}
+
+static void editorDrawDepressed(int x1, int y1, int x2, int y2)
+{
+    if (!useModernEditorUI)
+    {
+        drawDepressed(x1, y1, x2, y2);
+        return;
+    }
+    SDL_Rect outer = { x1, y1, std::max(0, x2 - x1), std::max(0, y2 - y1) };
+    SDL_Rect inner = { x1 + 1, y1 + 1, std::max(0, x2 - x1 - 2), std::max(0, y2 - y1 - 2) };
+    drawRect(&outer, makeColorRGB(12, 16, 22), 255);
+    drawRect(&inner, makeColorRGB(34, 41, 50), 255);
+}
+
+#define drawWindow editorDrawWindow
+#define drawWindowFancy editorDrawWindowFancy
+#define drawDepressed editorDrawDepressed
 #ifndef EDITOR
 #define EDITOR
 #endif
@@ -44,12 +101,185 @@ char itemName[128];
 real_t prev_x = 0;
 real_t prev_y = 0;
 bool duplicatedSprite = false;
+bool useModernEditorUI = false;
+bool randomPaletteTexturing = false;
+int editorLeftMouseTool = -1;
+int editorRightMouseTool = -1;
+bool editorHoldingSprite = false;
+int editorHeldSpriteIndex = -1;
+bool editorSpriteAwaitRelease = false;
+float editorZoom = 1.0f;
+
+// Match the destination rectangle used by drawEntities2D(). The old picker
+// compared only entity->x/y's tile, ignored editorZoom, and missed the visual
+// offsets used by rotated chests and directional signal sprites.
+static bool editorEntityHitTest(const Entity* entity, int screenX, int screenY, long viewCamX, long viewCamY)
+{
+    if (!entity || entity->flags[INVISIBLE])
+    {
+        return false;
+    }
+
+    SDL_Rect bounds;
+    bounds.x = static_cast<int>((entity->x * (TEXTURESIZE / 16) - viewCamX) * editorZoom);
+    bounds.y = static_cast<int>((entity->y * (TEXTURESIZE / 16) - viewCamY) * editorZoom);
+    bounds.w = static_cast<int>(TEXTURESIZE * editorZoom);
+    bounds.h = static_cast<int>(TEXTURESIZE * editorZoom);
+
+    SDL_Surface* spriteSurface = nullptr;
+    if (entity->sprite >= 0 && static_cast<Uint32>(entity->sprite) < numsprites
+        && sprites && sprites[entity->sprite])
+    {
+        spriteSurface = sprites[entity->sprite];
+    }
+
+    if (spriteSurface && entity->sprite == 21)
+    {
+        // Chests are rotated around their center and shifted one tile by yaw.
+        bounds.y += static_cast<int>(spriteSurface->h / 2 * editorZoom);
+        bounds.x += static_cast<int>(spriteSurface->w / 2 * editorZoom);
+        switch (static_cast<int>(entity->yaw))
+        {
+            case 0: bounds.y += bounds.h; break;
+            case 1: bounds.x -= bounds.w; break;
+            case 2: bounds.y -= bounds.h; break;
+            case 3: bounds.x += bounds.w; break;
+            default: break;
+        }
+    }
+    else if (spriteSurface && (entity->sprite == 133
+        || entity->sprite == 185 || entity->sprite == 186 || entity->sprite == 187))
+    {
+        // Directional signal sprites are offset from their anchor tile.
+        bounds.y += static_cast<int>(spriteSurface->h / 2 * editorZoom);
+        bounds.x += static_cast<int>(spriteSurface->w / 2 * editorZoom);
+        switch (entity->signalInputDirection)
+        {
+            case 0: bounds.x -= bounds.w; break;
+            case 1:
+                if (entity->sprite == 133) bounds.y += bounds.h;
+                else bounds.y -= bounds.h;
+                break;
+            case 2: bounds.x += bounds.w; break;
+            case 3:
+                if (entity->sprite == 133) bounds.y -= bounds.h;
+                else bounds.y += bounds.h;
+                break;
+            default:
+                // drawEntities2D() doesn't draw these sprites for invalid directions.
+                return false;
+        }
+    }
+
+    return screenX >= bounds.x && screenY >= bounds.y
+        && screenX < bounds.x + bounds.w && screenY < bounds.y + bounds.h;
+}
+
+static float editorZoomClamp(float zoom)
+{
+    return std::max(0.25f, std::min(4.0f, zoom));
+}
+
+static void editorAdjustZoom(float factor)
+{
+    const float oldZoom = editorZoom;
+    const float newZoom = editorZoomClamp(oldZoom * factor);
+    if (newZoom == oldZoom)
+    {
+        return;
+    }
+    // anchor zoom on the cursor position
+    const float worldX = camx + (float)mousex / oldZoom;
+    const float worldY = camy + (float)mousey / oldZoom;
+    editorZoom = newZoom;
+    camx = static_cast<Sint32>(worldX - (float)mousex / newZoom);
+    camy = static_cast<Sint32>(worldY - (float)mousey / newZoom);
+}
+
+void editorZoomIn()
+{
+    editorAdjustZoom(1.25f);
+}
+
+void editorZoomOut()
+{
+    editorAdjustZoom(0.8f);
+}
+
+void editorZoomReset()
+{
+    const float worldX = camx + (float)mousex / editorZoom;
+    const float worldY = camy + (float)mousey / editorZoom;
+    editorZoom = 1.0f;
+    camx = static_cast<Sint32>(worldX - (float)mousex);
+    camy = static_cast<Sint32>(worldY - (float)mousey);
+}
+
 int game = 0;
 // function prototypes
 Uint32 timerCallback(Uint32 interval, void* param);
 bool handleEvents(void);
 void mainLogic(void);
 std::vector<Entity*> groupedEntities;
+
+int editorRandomPaletteTile()
+{
+    int choices[9];
+    int count = 0;
+    const int paletteIndex = std::max(0, std::min(8, recentUsedTilePalette));
+    for (int i = 0; i < 9; ++i)
+    {
+        const int tile = recentUsedTiles[paletteIndex][i];
+        if (tile > 0 && static_cast<Uint32>(tile) < numtiles && tiles && tiles[tile])
+        {
+            choices[count++] = tile;
+        }
+    }
+    if (!count)
+    {
+        return selectedTile;
+    }
+    return choices[std::rand() % count];
+}
+
+void editorBeginSpritePlacement(int spriteIndex)
+{
+    if (spriteIndex < 0 || static_cast<Uint32>(spriteIndex) >= numsprites || !sprites || !sprites[spriteIndex])
+    {
+        return;
+    }
+
+    // Keep the picker selection as a cursor-held preview. The entity is not
+    // inserted into the map and no undo record is created until placement.
+    selectedEntity[0] = nullptr;
+    selectedarea = false;
+    editorHeldSpriteIndex = spriteIndex;
+    selectedTool = 1;
+    viewsprites = 1;
+    editorHoldingSprite = true;
+    // ImGui activates buttons on mouse release. By the time this function is
+    // called, the picker click has already ended; the next press must place.
+    editorSpriteAwaitRelease = false;
+    duplicatedSprite = false;
+}
+
+void editorCancelHeldSprite()
+{
+    editorHoldingSprite = false;
+    editorSpriteAwaitRelease = false;
+    editorHeldSpriteIndex = -1;
+    mousestatus[SDL_BUTTON_LEFT] = 0;
+}
+
+void editorEditSelectedSprite()
+{
+    if (selectedEntity[0])
+    {
+        makeUndo();
+        buttonSpriteProperties(nullptr);
+    }
+}
+
 bool moveSelectionNegativeX = false;
 bool moveSelectionNegativeY = false;
 std::vector<std::string> mapNames;
@@ -406,6 +636,12 @@ char wallButtonPropertyNames[2][49] =
 	"Deactivation Time (0-9999 ticks)"
 };
 
+char onDeathTriggerPropertyNames[2][49] =
+{
+	"Invert Power (0 - 1)",
+	"Detection Radius (0-40)"
+};
+
 const char* playerClassLangEntry(int classnum, int playernum)
 {
 	if ( classnum >= CLASS_BARBARIAN && classnum <= CLASS_JOKER )
@@ -467,6 +703,26 @@ void closeNetworkInterfaces()
 view_t camera_vel;
 view_t camera;
 
+// Reset the editor's free-fly camera whenever 3D mode is entered. The old
+// camera started at the map origin with a level pitch, which often left the
+// editor looking directly into a wall or along the room instead of showing
+// the floor plan. Start slightly above room center and aim down. Camera
+// altitude is represented by -camera.z in the renderer.
+void editorReset3DCamera()
+{
+    camera.x = std::max(1.0, std::min(static_cast<real_t>(map.width) - 1.0, static_cast<real_t>(map.width) * 0.5));
+    camera.y = std::max(1.0, std::min(static_cast<real_t>(map.height) - 1.0, static_cast<real_t>(map.height) * 0.5));
+    camera.z = -8.0;
+    camera.ang = 0.0;
+    camera.vang = -0.25;
+
+    camera_vel.x = 0.0;
+    camera_vel.y = 0.0;
+    camera_vel.z = 0.0;
+    camera_vel.ang = 0.0;
+    camera_vel.vang = 0.0;
+}
+
 void mainLogic(void)
 {
 	// messages
@@ -486,21 +742,35 @@ void mainLogic(void)
 	}
 	
 
-	// basic editing functions are not available under these cases
+	// Basic editing functions are not available under these cases.
 	if ( subwindow || tilepalette || spritepalette )
 	{
 		return;
 	}
+	if ( useModernEditorUI )
+	{
+		const bool pointerOverEditorChrome = EditorUI::isOverChrome();
+		// Let ImGui consume wheel movement over its panels instead of applying
+		// the editor's tile-palette/layer shortcuts after the pointer leaves them.
+		if ( pointerOverEditorChrome || EditorUI::wantsMouse() )
+		{
+			scroll = 0;
+		}
+		if ( EditorUI::wantsKeyboard() )
+		{
+			return;
+		}
+	}
 
-	// scroll camera on minimap
-	if ( mousestatus[SDL_BUTTON_LEFT] && toolbox )
+	// Scroll camera on the legacy minimap.
+	if ( !useModernEditorUI && mousestatus[SDL_BUTTON_LEFT] && toolbox )
 	{
 		if ( omousex >= xres - 120 && omousex < xres - 8 )
 		{
 			if ( omousey >= 24 && omousey < 136 )
 			{
-				camx = ((long)map.width << TEXTUREPOWER) * (real_t)(mousex - xres + 120) / 112 - xres / 2;
-				camy = ((long)map.height << TEXTUREPOWER) * (real_t)(mousey - 24) / 112 - yres / 2;
+				camx = ((long)map.width << TEXTUREPOWER) * (real_t)(mousex - xres + 120) / 112 - (xres / editorZoom) / 2;
+				camy = ((long)map.height << TEXTUREPOWER) * (real_t)(mousey - 24) / 112 - (yres / editorZoom) / 2;
 			}
 		}
 	}
@@ -510,22 +780,36 @@ void mainLogic(void)
 	// basic editor functions
 	if ( mode3d == false )
 	{
-		camx += (keystatus[SDLK_RIGHT] - keystatus[SDLK_LEFT]) * TEXTURESIZE;
-		camy += (keystatus[SDLK_DOWN] - keystatus[SDLK_UP]) * TEXTURESIZE;
+		// Pan in whole tiles: the TEXTURESIZE snap above cancels any sub-tile
+		// step (e.g. 8 world units at 4x zoom) before it can accumulate.
+		const int panStep = std::max(TEXTURESIZE, (int)(TEXTURESIZE / editorZoom));
+		camx += (keystatus[SDLK_RIGHT] - keystatus[SDLK_LEFT]) * panStep;
+		camy += (keystatus[SDLK_DOWN] - keystatus[SDLK_UP]) * panStep;
 	}
 	else
 	{
-		// camera velocity
-		camera_vel.x += cos(camera.ang) * (keystatus[SDLK_UP] - keystatus[SDLK_DOWN]) * .05;
-		camera_vel.y += sin(camera.ang) * (keystatus[SDLK_UP] - keystatus[SDLK_DOWN]) * .05;
-		camera_vel.z += (keystatus[SDLK_PAGEDOWN] - keystatus[SDLK_PAGEUP]) * .25;
+        // Free-fly controls for the 3D preview. Keep the arrow-key controls
+        // from the legacy editor, but also provide the conventional WASD
+        // movement and Q/E vertical movement so the camera can be navigated
+        // without depending on PageUp/PageDown keys.
+        const real_t forward = static_cast<real_t>(
+            (keystatus[SDLK_UP] || keystatus[SDLK_w]) - (keystatus[SDLK_DOWN] || keystatus[SDLK_s]));
+        const real_t strafe = static_cast<real_t>(
+            (keystatus[SDLK_d]) - (keystatus[SDLK_a]));
+        const real_t rise = static_cast<real_t>(
+            (keystatus[SDLK_e] || keystatus[SDLK_PAGEUP]) - (keystatus[SDLK_q] || keystatus[SDLK_PAGEDOWN]));
+		camera_vel.x += (cos(camera.ang) * forward + cos(camera.ang + PI / 2.0) * strafe) * .05;
+		camera_vel.y += (sin(camera.ang) * forward + sin(camera.ang + PI / 2.0) * strafe) * .05;
+		camera_vel.z -= rise * .25; // renderer uses the inverse sign for world altitude
 		camera_vel.ang += (keystatus[SDLK_RIGHT] - keystatus[SDLK_LEFT]) * .04;
+        camera_vel.vang += (keystatus[SDLK_END] - keystatus[SDLK_HOME]) * .015;
 
 		// camera position
 		camera.x += camera_vel.x;
 		camera.y += camera_vel.y;
 		camera.z += camera_vel.z;
 		camera.ang += camera_vel.ang;
+        camera.vang = std::max<real_t>(-1.35, std::min<real_t>(1.35, camera.vang + camera_vel.vang));
 		while ( camera.ang >= PI * 2 )
 		{
 			camera.ang -= PI * 2;
@@ -540,27 +824,34 @@ void mainLogic(void)
 		camera_vel.y *= .65;
 		camera_vel.z *= .65;
 		camera_vel.ang *= .5;
+        camera_vel.vang *= .5;
 	}
-	if ( camx < -xres / 2 )
+	if ( camx < -xres / editorZoom / 2 )
 	{
-		camx = -xres / 2;
+		camx = (int)(-xres / editorZoom / 2);
 	}
-	if ( camx > ((long)map.width << TEXTUREPOWER) - ((long)xres / 2) )
+	if ( camx > ((long)map.width << TEXTUREPOWER) - ((long)(xres / editorZoom) / 2) )
 	{
-		camx = ((long)map.width << TEXTUREPOWER) - ((long)xres / 2);
+		camx = ((long)map.width << TEXTUREPOWER) - ((long)(xres / editorZoom) / 2);
 	}
-	if ( camy < -yres / 2 )
+	if ( camy < -yres / editorZoom / 2 )
 	{
-		camy = -yres / 2;
+		camy = (int)(-yres / editorZoom / 2);
 	}
-	if ( camy > ((long)map.height << TEXTUREPOWER) - ((long)yres / 2) )
+	if ( camy > ((long)map.height << TEXTUREPOWER) - ((long)(yres / editorZoom) / 2) )
 	{
-		camy = ((long)map.height << TEXTUREPOWER) - ((long)yres / 2);
+		camy = ((long)map.height << TEXTUREPOWER) - ((long)(yres / editorZoom) / 2);
 	}
 
 	if (scroll < 0 )   // mousewheel up
 	{
-		if ( keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL] )
+        if (mode3d && !keystatus[SDLK_LCTRL] && !keystatus[SDLK_RCTRL]
+            && !keystatus[SDLK_LSHIFT] && !keystatus[SDLK_RSHIFT])
+        {
+            camera.z = std::max<real_t>(-256.0, camera.z - 8.0);
+            camera_vel.z = 0.0;
+        }
+		else if ( keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL] )
 		{
 			recentUsedTilePalette++; //scroll through palettes 1-9
 			if ( recentUsedTilePalette == 9 )
@@ -585,7 +876,13 @@ void mainLogic(void)
 	}
 	if (scroll > 0 )   // mousewheel down
 	{
-		if ( keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL] )
+        if (mode3d && !keystatus[SDLK_LCTRL] && !keystatus[SDLK_RCTRL]
+            && !keystatus[SDLK_LSHIFT] && !keystatus[SDLK_RSHIFT])
+        {
+            camera.z = std::min<real_t>(256.0, camera.z + 8.0);
+            camera_vel.z = 0.0;
+        }
+		else if ( keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL] )
 		{
 			recentUsedTilePalette--; //scroll through palettes 1-9
 			if ( recentUsedTilePalette == -1 )
@@ -799,6 +1096,32 @@ bool handleEvents(void)
 
 	while ( SDL_PollEvent(&event) )   // poll SDL events
 	{
+		if ( editorHoldingSprite && event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT )
+		{
+			editorSpriteAwaitRelease = false;
+		}
+		EditorUI::processEvent(&event);
+		if ( EditorUI::handleShortcut(&event) )
+		{
+			continue;
+		}
+		// ImGui owns keyboard events while one of its modal dialogs or text fields
+		// is active. Do not feed those same keys into the legacy editor text and
+		// movement handlers as well.
+		if ( useModernEditorUI && EditorUI::wantsKeyboard()
+			&& (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP || event.type == SDL_TEXTINPUT) )
+		{
+			if ( event.type == SDL_KEYDOWN )
+			{
+				lastkeypressed = event.key.keysym.sym;
+				keystatus[event.key.keysym.sym] = 0;
+			}
+			else if ( event.type == SDL_KEYUP )
+			{
+				keystatus[event.key.keysym.sym] = 0;
+			}
+			continue;
+		}
 		// Global events
 		switch ( event.type )
 		{
@@ -806,7 +1129,7 @@ bool handleEvents(void)
 				buttonExit(NULL);
 				break;
 			case SDL_KEYDOWN: // if a key is pressed...
-				if ( SDL_IsTextInputActive() )
+				if ( SDL_IsTextInputActive() && (!useModernEditorUI || subwindow) )
 				{
 #ifdef APPLE
 					if ( (event.key.keysym.sym == SDLK_DELETE || event.key.keysym.sym == SDLK_BACKSPACE) && strlen(inputstr) > 0 )
@@ -870,6 +1193,8 @@ bool handleEvents(void)
 				keystatus[event.key.keysym.sym] = 0; // set this key's index to 0
 				break;
 			case SDL_TEXTINPUT:
+				if ( !useModernEditorUI || subwindow )
+				{
 				if ( (event.text.text[0] != 'c' && event.text.text[0] != 'C') || !(SDL_GetModState()&KMOD_CTRL) )
 				{
 					if ( (event.text.text[0] != 'v' && event.text.text[0] != 'V') || !(SDL_GetModState()&KMOD_CTRL) )
@@ -899,6 +1224,7 @@ bool handleEvents(void)
 						}
 					}
 				}
+				}
 				break;
 			case SDL_MOUSEMOTION: // if the mouse is moved...
                 float factorX;
@@ -916,7 +1242,23 @@ bool handleEvents(void)
 				mouseyrel = event.motion.yrel;
 				break;
 			case SDL_MOUSEBUTTONDOWN: // if a mouse button is pressed...
-				mousestatus[event.button.button] = 1; // set this mouse button to 1
+                {
+                    // A button event can arrive without a motion event in the
+                    // same frame. Use its own coordinates instead of stale hover
+                    // coordinates when starting a sprite pick or drag.
+                    int drawableW, drawableH, windowW, windowH;
+                    SDL_GL_GetDrawableSize(screen, &drawableW, &drawableH);
+                    SDL_GetWindowSize(screen, &windowW, &windowH);
+                    const float factorX = windowW > 0 ? static_cast<float>(drawableW) / windowW : 1.0f;
+                    const float factorY = windowH > 0 ? static_cast<float>(drawableH) / windowH : 1.0f;
+                    mousex = static_cast<Sint32>(event.button.x * factorX);
+                    mousey = static_cast<Sint32>(event.button.y * factorY);
+                    omousex = mousex;
+                    omousey = mousey;
+                    ocamx = camx;
+                    ocamy = camy;
+                    mousestatus[event.button.button] = 1; // set this mouse button to 1
+                }
 				break;
 			case SDL_MOUSEBUTTONUP: // if a mouse button is released...
 				mousestatus[event.button.button] = 0; // set this mouse button to 0
@@ -977,7 +1319,7 @@ bool handleEvents(void)
 				break;
 		}
 	}
-	if (!mousestatus[SDL_BUTTON_LEFT])
+	if (!mousestatus[SDL_BUTTON_LEFT] && !mousestatus[SDL_BUTTON_RIGHT])
 	{
 		omousex = mousex;
 		omousey = mousey;
@@ -1030,7 +1372,7 @@ void editFill(int x, int y, int layer, int type)
 	int repeat = 1;
 	int fillspot;
 
-	if ( type == map.tiles[layer + y * MAPLAYERS + x * MAPLAYERS * map.height] )
+	if ( !randomPaletteTexturing && type == map.tiles[layer + y * MAPLAYERS + x * MAPLAYERS * map.height] )
 	{
 		return;
 	}
@@ -1090,7 +1432,7 @@ void editFill(int x, int y, int layer, int type)
 		{
 			if ( map.tiles[layer + y * MAPLAYERS + x * MAPLAYERS * map.height] == type + numtiles )
 			{
-				map.tiles[layer + y * MAPLAYERS + x * MAPLAYERS * map.height] = type;
+				map.tiles[layer + y * MAPLAYERS + x * MAPLAYERS * map.height] = randomPaletteTexturing ? editorRandomPaletteTile() : type;
 			}
 		}
 	}
@@ -1109,6 +1451,26 @@ void editFill(int x, int y, int layer, int type)
 node_t* undospot = nullptr;
 node_t* redospot = nullptr;
 list_t undolist;
+
+static Entity* cloneEditorEntity(Entity* source, list_t* destination)
+{
+    if (!source || !destination) return nullptr;
+    Entity* copy = newEntity(source->sprite, 1, destination, nullptr);
+    if (!copy) return nullptr;
+    setSpriteAttributes(copy, source, source);
+    copy->x = source->x; copy->y = source->y; copy->z = source->z;
+    copy->yaw = source->yaw; copy->pitch = source->pitch; copy->roll = source->roll;
+    std::copy(std::begin(source->skill), std::end(source->skill), std::begin(copy->skill));
+    std::copy(std::begin(source->fskill), std::end(source->fskill), std::begin(copy->fskill));
+    std::copy(std::begin(source->flags), std::end(source->flags), std::begin(copy->flags));
+    copy->parent = source->parent;
+    copy->setEntityString(source->string);
+    copy->setUID(source->getUID());
+    return copy;
+}
+
+void reapplyActiveAIUndoHistory();
+
 void makeUndo()
 {
 	node_t* node, *nextnode;
@@ -1153,9 +1515,7 @@ void makeUndo()
 	undomap->lootexcludelocations = nullptr;
 	for ( node = map.entities->first; node != nullptr; node = node->next )
 	{
-		Entity* entity = newEntity(((Entity*)node->element)->sprite, 1, undomap->entities, nullptr);
-
-		setSpriteAttributes(entity, (Entity*)node->element, (Entity*)node->element);
+		cloneEditorEntity(static_cast<Entity*>(node->element), undomap->entities);
 	}
 
 	// add the new node to the undo list
@@ -1204,6 +1564,12 @@ void undo()
 	map_t* undomap = (map_t*)undospot->element;
 	map.width = undomap->width;
 	map.height = undomap->height;
+	map.skybox = undomap->skybox;
+	strncpy(map.name, undomap->name, sizeof(map.name) - 1);
+	map.name[sizeof(map.name) - 1] = '\0';
+	strncpy(map.author, undomap->author, sizeof(map.author) - 1);
+	map.author[sizeof(map.author) - 1] = '\0';
+	for ( int c = 0; c < MAPFLAGS; ++c ) map.flags[c] = undomap->flags[c];
 	map.tiles = (Sint32*) malloc(sizeof(Sint32) * map.width * map.height * MAPLAYERS);
 	camera.vismap = (bool*) malloc(sizeof(bool) * map.height * map.width);
     memset(camera.vismap, 0, sizeof(bool) * map.height * map.width);
@@ -1211,9 +1577,7 @@ void undo()
 	list_FreeAll(map.entities);
 	for ( node = undomap->entities->first; node != NULL; node = node->next )
 	{
-		Entity* entity = newEntity(((Entity*)node->element)->sprite, 1, map.entities, nullptr);
-
-		setSpriteAttributes(entity, (Entity*)node->element, (Entity*)node->element);
+		cloneEditorEntity(static_cast<Entity*>(node->element), map.entities);
 	}
 	if ( redospot != NULL )
 	{
@@ -1224,6 +1588,7 @@ void undo()
 		redospot = undospot->next;
 	}
 	undospot = undospot->prev;
+	reapplyActiveAIUndoHistory();
 }
 
 void redo()
@@ -1240,6 +1605,12 @@ void redo()
 	map_t* undomap = (map_t*)redospot->element;
 	map.width = undomap->width;
 	map.height = undomap->height;
+	map.skybox = undomap->skybox;
+	strncpy(map.name, undomap->name, sizeof(map.name) - 1);
+	map.name[sizeof(map.name) - 1] = '\0';
+	strncpy(map.author, undomap->author, sizeof(map.author) - 1);
+	map.author[sizeof(map.author) - 1] = '\0';
+	for ( int c = 0; c < MAPFLAGS; ++c ) map.flags[c] = undomap->flags[c];
 	map.tiles = (Sint32*) malloc(sizeof(Sint32) * map.width * map.height * MAPLAYERS);
 	camera.vismap = (bool*) malloc(sizeof(bool) * map.height * map.width);
     memset(camera.vismap, 0, sizeof(bool) * map.height * map.width);
@@ -1247,9 +1618,7 @@ void redo()
 	list_FreeAll(map.entities);
 	for ( node = undomap->entities->first; node != NULL; node = node->next )
 	{
-		Entity* entity = newEntity(((Entity*)node->element)->sprite, 1, map.entities, nullptr);
-
-		setSpriteAttributes(entity, (Entity*)node->element, (Entity*)node->element);
+		cloneEditorEntity(static_cast<Entity*>(node->element), map.entities);
 	}
 	if ( undospot != NULL )
 	{
@@ -1260,6 +1629,529 @@ void redo()
 		undospot = redospot->prev;
 	}
 	redospot = redospot->next;
+	reapplyActiveAIUndoHistory();
+}
+
+/*-------------------------------------------------------------------------------
+
+	AI undo/redo
+
+	The MCP bridge has its own history. Records are three-way merged on undo/redo:
+	only values that still match the AI's recorded side are changed. This keeps
+	later manual edits (including edits to unrelated tiles/entities) intact.
+
+-------------------------------------------------------------------------------*/
+
+namespace
+{
+    struct AIEntitySnapshot
+    {
+        Uint32 uid = 0;
+        Sint32 sprite = 0;
+        real_t x = 0, y = 0, z = 0;
+        real_t yaw = 0, pitch = 0, roll = 0;
+        std::array<Sint32, NUMENTITYSKILLS> skill{};
+        std::array<real_t, NUMENTITYFSKILLS> fskill{};
+        std::array<bool, 24> flags{};
+        std::string string;
+    };
+
+    struct AIMapSnapshot
+    {
+        bool hasMap = false;
+        unsigned int width = 0, height = 0, skybox = 0;
+        std::string name, author;
+        std::array<Sint32, MAPFLAGS> flags{};
+        std::vector<Sint32> tiles;
+        std::map<int, Uint32> tileAttributes;
+        std::map<std::string, std::string> mapGroupOverrides;
+        std::vector<AIEntitySnapshot> entities;
+    };
+
+    struct AITileChange { size_t index = 0; Sint32 before = 0, after = 0; };
+    struct AIFlagChange { int index = 0; Sint32 before = 0, after = 0; };
+    struct AIAttributeChange { int index = 0; Uint32 before = 0, after = 0; };
+    struct AIGroupChange
+    {
+        std::string key;
+        bool hadBefore = false;
+        bool hadAfter = false;
+        std::string before, after;
+    };
+    struct AIEntityChange
+    {
+        bool hadBefore = false;
+        bool hadAfter = false;
+        AIEntitySnapshot before;
+        AIEntitySnapshot after;
+    };
+    struct AIUndoRecord
+    {
+        unsigned int width = 0, height = 0;
+        bool hasMap = false;
+        bool skyboxChanged = false;
+        unsigned int beforeSkybox = 0, afterSkybox = 0;
+        bool nameChanged = false;
+        std::string beforeName, afterName;
+        bool authorChanged = false;
+        std::string beforeAuthor, afterAuthor;
+        std::vector<AITileChange> tiles;
+        std::vector<AIFlagChange> flags;
+        std::vector<AIAttributeChange> tileAttributes;
+        std::vector<AIGroupChange> mapGroups;
+        std::vector<AIEntityChange> entities;
+    };
+
+    std::deque<AIUndoRecord> aiUndoHistory;
+    std::deque<AIUndoRecord> aiRedoHistory;
+    std::unique_ptr<AIMapSnapshot> pendingAIUndo;
+    static const size_t MAX_AI_UNDOS = 50;
+
+    AIEntitySnapshot captureAIEntity(const Entity* entity)
+    {
+        AIEntitySnapshot snapshot;
+        snapshot.uid = entity->getUID();
+        snapshot.sprite = entity->sprite;
+        snapshot.x = entity->x; snapshot.y = entity->y; snapshot.z = entity->z;
+        snapshot.yaw = entity->yaw; snapshot.pitch = entity->pitch; snapshot.roll = entity->roll;
+        std::copy(std::begin(entity->skill), std::end(entity->skill), snapshot.skill.begin());
+        std::copy(std::begin(entity->fskill), std::end(entity->fskill), snapshot.fskill.begin());
+        std::copy(std::begin(entity->flags), std::end(entity->flags), snapshot.flags.begin());
+        if (entity->string) snapshot.string = entity->string;
+        return snapshot;
+    }
+
+    AIMapSnapshot captureAIMap()
+    {
+        AIMapSnapshot snapshot;
+        snapshot.mapGroupOverrides = EditorUI::getMapGroupOverrides();
+        if (!map.tiles || !map.width || !map.height || !map.entities)
+        {
+            return snapshot;
+        }
+        snapshot.hasMap = true;
+        snapshot.width = map.width;
+        snapshot.height = map.height;
+        snapshot.skybox = map.skybox;
+        snapshot.name = map.name;
+        snapshot.author = map.author;
+        std::copy(std::begin(map.flags), std::end(map.flags), snapshot.flags.begin());
+        const size_t tileCount = static_cast<size_t>(map.width) * map.height * MAPLAYERS;
+        snapshot.tiles.assign(map.tiles, map.tiles + tileCount);
+        snapshot.tileAttributes = map.tileAttributes;
+        for (node_t* node = map.entities->first; node; node = node->next)
+        {
+            snapshot.entities.push_back(captureAIEntity(static_cast<Entity*>(node->element)));
+        }
+        return snapshot;
+    }
+
+    bool entitySnapshotsEqual(const AIEntitySnapshot& left, const AIEntitySnapshot& right)
+    {
+        return left.uid == right.uid && left.sprite == right.sprite
+            && left.x == right.x && left.y == right.y && left.z == right.z
+            && left.yaw == right.yaw && left.pitch == right.pitch && left.roll == right.roll
+            && left.skill == right.skill && left.fskill == right.fskill
+            && left.flags == right.flags && left.string == right.string;
+    }
+
+    AIUndoRecord makeAIUndoRecord(const AIMapSnapshot& before, const AIMapSnapshot& after)
+    {
+        AIUndoRecord record;
+        if (before.hasMap != after.hasMap
+            || (before.hasMap && (before.width != after.width || before.height != after.height)))
+            return record;
+        record.hasMap = before.hasMap;
+        if (record.hasMap)
+        {
+            record.width = before.width;
+            record.height = before.height;
+            record.skyboxChanged = before.skybox != after.skybox;
+            record.beforeSkybox = before.skybox;
+            record.afterSkybox = after.skybox;
+            record.nameChanged = before.name != after.name;
+            record.beforeName = before.name; record.afterName = after.name;
+            record.authorChanged = before.author != after.author;
+            record.beforeAuthor = before.author; record.afterAuthor = after.author;
+
+            const size_t tileCount = std::min(before.tiles.size(), after.tiles.size());
+            for (size_t i = 0; i < tileCount; ++i)
+            {
+                if (before.tiles[i] != after.tiles[i])
+                {
+                    AITileChange change;
+                    change.index = i; change.before = before.tiles[i]; change.after = after.tiles[i];
+                    record.tiles.push_back(change);
+                }
+            }
+            for (int i = 0; i < MAPFLAGS; ++i)
+            {
+                if (before.flags[static_cast<size_t>(i)] != after.flags[static_cast<size_t>(i)])
+                {
+                    AIFlagChange change;
+                    change.index = i; change.before = before.flags[static_cast<size_t>(i)];
+                    change.after = after.flags[static_cast<size_t>(i)];
+                    record.flags.push_back(change);
+                }
+            }
+
+            std::map<int, bool> attributeKeys;
+            for (const auto& entry : before.tileAttributes) attributeKeys[entry.first] = true;
+            for (const auto& entry : after.tileAttributes) attributeKeys[entry.first] = true;
+            for (const auto& entry : attributeKeys)
+            {
+                const auto beforeIt = before.tileAttributes.find(entry.first);
+                const auto afterIt = after.tileAttributes.find(entry.first);
+                const Uint32 beforeValue = beforeIt == before.tileAttributes.end() ? 0 : beforeIt->second;
+                const Uint32 afterValue = afterIt == after.tileAttributes.end() ? 0 : afterIt->second;
+                if (beforeValue != afterValue)
+                {
+                    AIAttributeChange change;
+                    change.index = entry.first; change.before = beforeValue; change.after = afterValue;
+                    record.tileAttributes.push_back(change);
+                }
+            }
+
+            std::map<Uint32, const AIEntitySnapshot*> beforeEntities, afterEntities;
+            for (const auto& entity : before.entities) beforeEntities[entity.uid] = &entity;
+            for (const auto& entity : after.entities) afterEntities[entity.uid] = &entity;
+            std::map<Uint32, bool> entityUIDs;
+            for (const auto& entry : beforeEntities) entityUIDs[entry.first] = true;
+            for (const auto& entry : afterEntities) entityUIDs[entry.first] = true;
+            for (const auto& entry : entityUIDs)
+            {
+                const auto beforeIt = beforeEntities.find(entry.first);
+                const auto afterIt = afterEntities.find(entry.first);
+                const AIEntitySnapshot* beforeEntity = beforeIt == beforeEntities.end() ? nullptr : beforeIt->second;
+                const AIEntitySnapshot* afterEntity = afterIt == afterEntities.end() ? nullptr : afterIt->second;
+                if (beforeEntity && afterEntity && entitySnapshotsEqual(*beforeEntity, *afterEntity)) continue;
+                AIEntityChange change;
+                change.hadBefore = beforeEntity != nullptr;
+                change.hadAfter = afterEntity != nullptr;
+                if (beforeEntity) change.before = *beforeEntity;
+                if (afterEntity) change.after = *afterEntity;
+                record.entities.push_back(std::move(change));
+            }
+        }
+
+        std::map<std::string, bool> groupKeys;
+        for (const auto& entry : before.mapGroupOverrides) groupKeys[entry.first] = true;
+        for (const auto& entry : after.mapGroupOverrides) groupKeys[entry.first] = true;
+        for (const auto& entry : groupKeys)
+        {
+            const auto beforeIt = before.mapGroupOverrides.find(entry.first);
+            const auto afterIt = after.mapGroupOverrides.find(entry.first);
+            const bool hadBefore = beforeIt != before.mapGroupOverrides.end();
+            const bool hadAfter = afterIt != after.mapGroupOverrides.end();
+            const std::string beforeValue = hadBefore ? beforeIt->second : std::string();
+            const std::string afterValue = hadAfter ? afterIt->second : std::string();
+            if (hadBefore != hadAfter || beforeValue != afterValue)
+            {
+                AIGroupChange change;
+                change.key = entry.first;
+                change.hadBefore = hadBefore;
+                change.hadAfter = hadAfter;
+                change.before = beforeValue;
+                change.after = afterValue;
+                record.mapGroups.push_back(std::move(change));
+            }
+        }
+        return record;
+    }
+
+    bool aiUndoRecordEmpty(const AIUndoRecord& record)
+    {
+        return !record.skyboxChanged && !record.nameChanged && !record.authorChanged
+            && record.tiles.empty() && record.flags.empty()
+            && record.tileAttributes.empty() && record.mapGroups.empty() && record.entities.empty();
+    }
+
+    template<typename T>
+    void mergeAIValue(T& current, const T& before, const T& after, bool undoing, int& conflicts, bool allowAlreadyDesired = false)
+    {
+        if (before == after) return;
+        const T& expected = undoing ? after : before;
+        const T& desired = undoing ? before : after;
+        if (current == expected) current = desired;
+        else if (allowAlreadyDesired && current == desired) return;
+        else ++conflicts;
+    }
+
+    Entity* findMapEntityByUID(Uint32 uid)
+    {
+        if (!map.entities) return nullptr;
+        for (node_t* node = map.entities->first; node; node = node->next)
+        {
+            Entity* entity = static_cast<Entity*>(node->element);
+            if (entity->getUID() == uid) return entity;
+        }
+        return nullptr;
+    }
+
+    void removeMapEntity(Entity* entity)
+    {
+        if (!entity || !map.entities) return;
+        for (int i = 0; i < MAXPLAYERS; ++i)
+        {
+            if (selectedEntity[i] == entity) selectedEntity[i] = nullptr;
+            if (lastSelectedEntity[i] == entity) lastSelectedEntity[i] = nullptr;
+        }
+        for (node_t* node = map.entities->first; node; node = node->next)
+        {
+            if (node->element == entity)
+            {
+                list_RemoveNode(node);
+                return;
+            }
+        }
+    }
+
+    Entity* createMapEntityFromAI(const AIEntitySnapshot& snapshot)
+    {
+        Entity* entity = newEntity(snapshot.sprite, 1, map.entities, nullptr);
+        if (!entity) return nullptr;
+        setSpriteAttributes(entity, nullptr, nullptr);
+        entity->setUID(snapshot.uid);
+        entity->x = snapshot.x; entity->y = snapshot.y; entity->z = snapshot.z;
+        entity->yaw = snapshot.yaw; entity->pitch = snapshot.pitch; entity->roll = snapshot.roll;
+        std::copy(snapshot.skill.begin(), snapshot.skill.end(), std::begin(entity->skill));
+        std::copy(snapshot.fskill.begin(), snapshot.fskill.end(), std::begin(entity->fskill));
+        std::copy(snapshot.flags.begin(), snapshot.flags.end(), std::begin(entity->flags));
+        entity->setEntityString(snapshot.string.empty() ? nullptr : snapshot.string.c_str());
+        return entity;
+    }
+
+    void mergeAIEntity(Entity* current, const AIEntitySnapshot& before, const AIEntitySnapshot& after,
+        bool undoing, int& conflicts, bool allowAlreadyDesired)
+    {
+        mergeAIValue(current->sprite, before.sprite, after.sprite, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->x, before.x, after.x, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->y, before.y, after.y, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->z, before.z, after.z, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->yaw, before.yaw, after.yaw, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->pitch, before.pitch, after.pitch, undoing, conflicts, allowAlreadyDesired);
+        mergeAIValue(current->roll, before.roll, after.roll, undoing, conflicts, allowAlreadyDesired);
+        for (int i = 0; i < NUMENTITYSKILLS; ++i)
+            mergeAIValue(current->skill[i], before.skill[static_cast<size_t>(i)], after.skill[static_cast<size_t>(i)], undoing, conflicts, allowAlreadyDesired);
+        for (int i = 0; i < NUMENTITYFSKILLS; ++i)
+            mergeAIValue(current->fskill[i], before.fskill[static_cast<size_t>(i)], after.fskill[static_cast<size_t>(i)], undoing, conflicts, allowAlreadyDesired);
+        for (int i = 0; i < 24; ++i)
+            mergeAIValue(current->flags[i], before.flags[static_cast<size_t>(i)], after.flags[static_cast<size_t>(i)], undoing, conflicts, allowAlreadyDesired);
+        const std::string currentString = current->string ? current->string : "";
+        std::string mergedString = currentString;
+        mergeAIValue(mergedString, before.string, after.string, undoing, conflicts, allowAlreadyDesired);
+        if (mergedString != currentString)
+            current->setEntityString(mergedString.empty() ? nullptr : mergedString.c_str());
+    }
+
+    void mergeAIEntityPresence(const AIEntitySnapshot* before, const AIEntitySnapshot* after,
+        bool undoing, int& conflicts, bool allowAlreadyDesired)
+    {
+        const AIEntitySnapshot* expected = undoing ? after : before;
+        const AIEntitySnapshot* desired = undoing ? before : after;
+        const Uint32 uid = expected ? expected->uid : desired->uid;
+        Entity* current = findMapEntityByUID(uid);
+        if (expected && desired)
+        {
+            if (!current)
+            {
+                ++conflicts;
+                return;
+            }
+            mergeAIEntity(current, *before, *after, undoing, conflicts, allowAlreadyDesired);
+            return;
+        }
+        if (expected && !desired)
+        {
+            if (!current) return; // Already absent; the requested state is satisfied.
+            const AIEntitySnapshot now = captureAIEntity(current);
+            if (entitySnapshotsEqual(now, *expected)) removeMapEntity(current);
+            else ++conflicts; // A later manual edit owns this entity now.
+            return;
+        }
+        if (!expected && desired)
+        {
+            if (current)
+            {
+                const AIEntitySnapshot now = captureAIEntity(current);
+                if (!entitySnapshotsEqual(now, *desired) && !allowAlreadyDesired) ++conflicts;
+                return;
+            }
+            if (!createMapEntityFromAI(*desired)) ++conflicts;
+        }
+    }
+
+    void applyAIMapDelta(const AIUndoRecord& record, bool undoing, int& conflicts, bool allowAlreadyDesired = false)
+    {
+        if (record.hasMap)
+        {
+            if (!map.tiles || !map.entities || !map.width || !map.height
+                || map.width != record.width || map.height != record.height)
+            {
+                ++conflicts;
+            }
+            else
+            {
+                if (record.skyboxChanged)
+                    mergeAIValue(map.skybox, record.beforeSkybox, record.afterSkybox, undoing, conflicts, allowAlreadyDesired);
+                if (record.nameChanged)
+                {
+                    std::string current = map.name;
+                    mergeAIValue(current, record.beforeName, record.afterName, undoing, conflicts, allowAlreadyDesired);
+                    if (current != map.name) std::snprintf(map.name, sizeof(map.name), "%s", current.c_str());
+                }
+                if (record.authorChanged)
+                {
+                    std::string current = map.author;
+                    mergeAIValue(current, record.beforeAuthor, record.afterAuthor, undoing, conflicts, allowAlreadyDesired);
+                    if (current != map.author) std::snprintf(map.author, sizeof(map.author), "%s", current.c_str());
+                }
+                const size_t mapTileCount = static_cast<size_t>(map.width) * map.height * MAPLAYERS;
+                for (const auto& change : record.tiles)
+                {
+                    if (change.index >= mapTileCount) { ++conflicts; continue; }
+                    mergeAIValue(map.tiles[change.index], change.before, change.after, undoing, conflicts, allowAlreadyDesired);
+                }
+                for (const auto& change : record.flags)
+                {
+                    if (change.index < 0 || change.index >= MAPFLAGS) { ++conflicts; continue; }
+                    mergeAIValue(map.flags[change.index], change.before, change.after, undoing, conflicts, allowAlreadyDesired);
+                }
+                for (const auto& change : record.tileAttributes)
+                {
+                    auto currentIt = map.tileAttributes.find(change.index);
+                    Uint32 currentValue = currentIt == map.tileAttributes.end() ? 0 : currentIt->second;
+                    mergeAIValue(currentValue, change.before, change.after, undoing, conflicts, allowAlreadyDesired);
+                    if (currentValue == 0) map.tileAttributes.erase(change.index);
+                    else map.tileAttributes[change.index] = currentValue;
+                }
+                for (const auto& change : record.entities)
+                {
+                    const AIEntitySnapshot* beforeEntity = change.hadBefore ? &change.before : nullptr;
+                    const AIEntitySnapshot* afterEntity = change.hadAfter ? &change.after : nullptr;
+                    mergeAIEntityPresence(beforeEntity, afterEntity, undoing, conflicts, allowAlreadyDesired);
+                }
+            }
+        }
+
+        if (!record.mapGroups.empty())
+        {
+            std::map<std::string, std::string> currentGroups = EditorUI::getMapGroupOverrides();
+            bool groupsChanged = false;
+            for (const auto& change : record.mapGroups)
+            {
+                const bool expectedPresent = undoing ? change.hadAfter : change.hadBefore;
+                const bool desiredPresent = undoing ? change.hadBefore : change.hadAfter;
+                const std::string& expectedValue = undoing ? change.after : change.before;
+                const std::string& desiredValue = undoing ? change.before : change.after;
+                const auto currentIt = currentGroups.find(change.key);
+                const bool currentPresent = currentIt != currentGroups.end();
+                const std::string currentValue = currentPresent ? currentIt->second : std::string();
+                const bool matchesExpected = currentPresent == expectedPresent
+                    && (!currentPresent || currentValue == expectedValue);
+                const bool matchesDesired = currentPresent == desiredPresent
+                    && (!currentPresent || currentValue == desiredValue);
+                if (matchesExpected)
+                {
+                    if (desiredPresent) currentGroups[change.key] = desiredValue;
+                    else currentGroups.erase(change.key);
+                    groupsChanged = true;
+                }
+                else if (!(allowAlreadyDesired && matchesDesired))
+                {
+                    ++conflicts;
+                }
+            }
+            if (groupsChanged) EditorUI::replaceMapGroupOverrides(currentGroups);
+        }
+    }
+
+}
+
+void makeAIUndo()
+{
+    if (!pendingAIUndo)
+    {
+        pendingAIUndo.reset(new AIMapSnapshot(captureAIMap()));
+    }
+}
+
+void finishAIUndo()
+{
+    if (!pendingAIUndo) return;
+    AIMapSnapshot after = captureAIMap();
+    AIUndoRecord record = makeAIUndoRecord(*pendingAIUndo, after);
+    if (!aiUndoRecordEmpty(record))
+    {
+        aiUndoHistory.push_back(std::move(record));
+        while (aiUndoHistory.size() > MAX_AI_UNDOS) aiUndoHistory.pop_front();
+        aiRedoHistory.clear();
+    }
+    pendingAIUndo.reset();
+}
+
+void cancelAIUndo()
+{
+    pendingAIUndo.reset();
+}
+
+void clearAIUndos()
+{
+    pendingAIUndo.reset();
+    aiUndoHistory.clear();
+    aiRedoHistory.clear();
+}
+
+bool aiUndo(int* conflicts)
+{
+    if (conflicts) *conflicts = 0;
+    if (aiUndoHistory.empty()) return false;
+    AIUndoRecord record = std::move(aiUndoHistory.back());
+    aiUndoHistory.pop_back();
+    int count = 0;
+    applyAIMapDelta(record, true, count);
+    if (conflicts) *conflicts = count;
+    aiRedoHistory.push_back(std::move(record));
+    return true;
+}
+
+bool aiRedo(int* conflicts)
+{
+    if (conflicts) *conflicts = 0;
+    if (aiRedoHistory.empty()) return false;
+    AIUndoRecord record = std::move(aiRedoHistory.back());
+    aiRedoHistory.pop_back();
+    int count = 0;
+    applyAIMapDelta(record, false, count);
+    if (conflicts) *conflicts = count;
+    aiUndoHistory.push_back(std::move(record));
+    while (aiUndoHistory.size() > MAX_AI_UNDOS) aiUndoHistory.pop_front();
+    return true;
+}
+
+size_t aiUndoCount()
+{
+    return aiUndoHistory.size();
+}
+
+size_t aiRedoCount()
+{
+    return aiRedoHistory.size();
+}
+
+void reapplyActiveAIUndoHistory()
+{
+    // A native user undo/redo restores a full-map snapshot. Reconstruct the
+    // current AI-history state afterwards, including operations that the AI
+    // itself has undone. Without replaying the undone suffix, a user snapshot
+    // captured before ai_undo could resurrect an AI change that was already
+    // undone. The redo deque is ordered by undo time (newest original op first),
+    // which is also the correct order for applying those inverse deltas.
+    int ignoredConflicts = 0;
+    for (const auto& record : aiUndoHistory)
+        applyAIMapDelta(record, false, ignoredConflicts, true);
+    for (const auto& record : aiRedoHistory)
+        applyAIMapDelta(record, true, ignoredConflicts, true);
 }
 
 void processCommandLine(int argc, char** argv)
@@ -1556,6 +2448,56 @@ int selectedarea_x1, selectedarea_x2;
 int selectedarea_y1, selectedarea_y2;
 bool selectedarea = false;
 bool pasting = false;
+// Rectangle/Ellipse drag tracking: start point in tile coords, and whether a drag is in progress.
+bool shapeDragging = false;
+int shapeStartX = 0;
+int shapeStartY = 0;
+int shapeEndX = 0;
+int shapeEndY = 0;
+int shapeTool = 6;
+
+static void commitEditorShape()
+{
+    if (!shapeDragging || (shapeTool != 6 && shapeTool != 7) || !map.tiles)
+    {
+        shapeDragging = false;
+        return;
+    }
+    const int sx1 = std::max(0, std::min(shapeStartX, shapeEndX));
+    const int sx2 = std::min<int>(map.width - 1, std::max(shapeStartX, shapeEndX));
+    const int sy1 = std::max(0, std::min(shapeStartY, shapeEndY));
+    const int sy2 = std::min<int>(map.height - 1, std::max(shapeStartY, shapeEndY));
+    if (sx2 >= sx1 && sy2 >= sy1)
+    {
+        const int width = sx2 - sx1 + 1;
+        const int height = sy2 - sy1 + 1;
+        const double centerX = (static_cast<double>(sx1) + sx2 + 1.0) * 0.5;
+        const double centerY = (static_cast<double>(sy1) + sy2 + 1.0) * 0.5;
+        const double radiusX = std::max(0.5, width * 0.5);
+        const double radiusY = std::max(0.5, height * 0.5);
+        for (int xx = sx1; xx <= sx2; ++xx)
+        {
+            for (int yy = sy1; yy <= sy2; ++yy)
+            {
+                bool inside = shapeTool == 6;
+                if (shapeTool == 7)
+                {
+                    // Test each tile centre against the normalized ellipse.
+                    // This is symmetrical for odd/even dimensions and produces
+                    // a true oval rather than an integer-divided staircase.
+                    const double nx = (static_cast<double>(xx) + 0.5 - centerX) / radiusX;
+                    const double ny = (static_cast<double>(yy) + 0.5 - centerY) / radiusY;
+                    inside = nx * nx + ny * ny <= 1.0 + 1.0e-9;
+                }
+                if (inside)
+                {
+                    map.tiles[drawlayer + yy * MAPLAYERS + xx * MAPLAYERS * map.height] = randomPaletteTexturing ? editorRandomPaletteTile() : selectedTile;
+                }
+            }
+        }
+    }
+    shapeDragging = false;
+}
 
 #ifdef APPLE
 #include <mach-o/dyld.h> //For _NSGetExecutablePath()
@@ -1613,6 +2555,7 @@ int main(int argc, char** argv)
 	Stat* spriteStats = nullptr;
 
 	processCommandLine(argc, argv);
+	std::srand(static_cast<unsigned int>(SDL_GetTicks() ^ SDL_GetPerformanceCounter()));
 
 #ifdef WINDOWS
 	strcpy(outputdir, "./");
@@ -1680,6 +2623,9 @@ int main(int argc, char** argv)
 	cursorBrush = newCursor(cursor_brush);
 	cursorSelect = cursorArrow;
 	cursorFill = newCursor(cursor_fill);
+	cursorEraser = newCursor(cursor_eraser);
+	cursorRect = newCursor(cursor_rect);
+	cursorCircle = newCursor(cursor_circle);
 
 	// create an empty map
 	map.width = 32;
@@ -1861,6 +2807,33 @@ int main(int argc, char** argv)
 	button->sizex = 64;
 	button->sizey = 16;
 	button->action = &buttonFill;
+
+	// Eraser Tool Button
+	button = butEraser = newButton();
+	strcpy(button->label, "Eraser");
+	button->x = xres - 96;
+	button->y = 284;
+	button->sizex = 64;
+	button->sizey = 16;
+	button->action = &buttonEraser;
+
+	// Rectangle Tool Button
+	button = butRectangle = newButton();
+	strcpy(button->label, "Rectangle");
+	button->x = xres - 96;
+	button->y = 300;
+	button->sizex = 64;
+	button->sizey = 16;
+	button->action = &buttonRectangle;
+
+	// Ellipse Tool Button
+	button = butEllipse = newButton();
+	strcpy(button->label, "Ellipse");
+	button->x = xres - 96;
+	button->y = 316;
+	button->sizex = 64;
+	button->sizey = 16;
+	button->action = &buttonEllipse;
 
 	// file menu
 	butNew = button = newButton();
@@ -2122,12 +3095,34 @@ int main(int argc, char** argv)
 
 	bool achievementCartographer = false;
 
+	useModernEditorUI = EditorUI::init();
+	if ( useModernEditorUI )
+	{
+		// The new ImGui chrome replaces only the editor's old top bar and toolbox.
+		// Existing modal dialogs and the map-editing code continue to use their original handlers.
+		button_t* legacyChrome[] = {
+			butFile, butEdit, butView, butMap, butHelp,
+			butTilePalette, butSprite, butPencil, butPoint, butBrush,
+			butSelect, butFill, butEraser, butRectangle, butEllipse
+		};
+		for ( button_t* legacyButton : legacyChrome )
+		{
+			if ( legacyButton ) legacyButton->visible = 0;
+		}
+		menuVisible = 0;
+	}
+
+	// Local MCP tools are available only while the editor is running. The socket thread
+	// transports requests; processPending() applies edits on this thread.
+	EditorMCP::init();
+
 	// main loop
 	printlog( "running main loop.\n");
 	while (mainloop)
 	{
 		// game logic
 		(void)handleEvents();
+		EditorMCP::processPending();
 
 #ifdef STEAMWORKS
 		SteamAPI_RunCallbacks();
@@ -2169,7 +3164,14 @@ int main(int argc, char** argv)
 		if ( !spritepalette && !tilepalette )
 		{
 			allowediting = 1;
-			if ( (omousex >= xres - 128 && toolbox) || omousey < 16 || (omousey >= yres - 16 && statusbar) || subwindow || menuVisible )
+			if ( useModernEditorUI )
+			{
+				if ( EditorUI::isOverChrome() || subwindow || EditorUI::wantsMouse() || EditorUI::wantsKeyboard() )
+				{
+					allowediting = 0;
+				}
+			}
+			else if ( (omousex >= xres - 128 && toolbox) || omousey < 16 || (omousey >= yres - 16 && statusbar) || subwindow || menuVisible )
 			{
 				allowediting = 0;
 			}
@@ -2225,13 +3227,54 @@ int main(int argc, char** argv)
 			if ( allowediting && !menuDisappear )
 			{
 				// MAIN LEVEL EDITING
-				drawx = (mousex + camx) >> TEXTUREPOWER;
-				drawy = (mousey + camy) >> TEXTUREPOWER;
-				odrawx = (omousex + ocamx) >> TEXTUREPOWER;
-				odrawy = (omousey + ocamy) >> TEXTUREPOWER;
+				drawx = (int)((mousex / editorZoom) + camx) >> TEXTUREPOWER;
+				drawy = (int)((mousey / editorZoom) + camy) >> TEXTUREPOWER;
+				odrawx = (int)((omousex / editorZoom) + ocamx) >> TEXTUREPOWER;
+				odrawy = (int)((omousey / editorZoom) + ocamy) >> TEXTUREPOWER;
+				const bool leftMouseToolOverride = mousestatus[SDL_BUTTON_LEFT] && editorLeftMouseTool >= 0;
+				// The left button has priority when both buttons are held; a right-button
+				// binding is active only for a right-only canvas gesture.
+				const bool rightMouseToolOverride = !mousestatus[SDL_BUTTON_LEFT]
+					&& mousestatus[SDL_BUTTON_RIGHT] && editorRightMouseTool >= 0;
+				const int mouseActionTool = leftMouseToolOverride ? editorLeftMouseTool
+					: (rightMouseToolOverride ? editorRightMouseTool : selectedTool);
+				const int mouseActionButton = rightMouseToolOverride ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+				if ((leftMouseToolOverride && editorLeftMouseTool != 1) || (rightMouseToolOverride && editorRightMouseTool != 1))
+					selectedEntity[0] = nullptr;
 
-				// Set the Cursor to the corresponding tool
-				switch ( selectedTool )
+                // A selected item from the modern sprite browser is a true
+                // held preview, not an entity placed at the browser's old map
+                // coordinates. Create the entity only on a fresh map click.
+                if ( editorHoldingSprite )
+                {
+                    if ( editorSpriteAwaitRelease )
+                    {
+                        if ( !mousestatus[SDL_BUTTON_LEFT] ) editorSpriteAwaitRelease = false;
+                    }
+                    else if ( mousestatus[SDL_BUTTON_LEFT] && editorHeldSpriteIndex >= 0
+                        && drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
+                    {
+                        makeUndo();
+                        Entity* created = newEntity(editorHeldSpriteIndex, 0, map.entities, nullptr);
+                        if ( created )
+                        {
+                            setSpriteAttributes(created, nullptr, nullptr);
+                            created->x = static_cast<long>(drawx << TEXTUREPOWER);
+                            created->y = static_cast<long>(drawy << TEXTUREPOWER);
+                            selectedEntity[0] = created;
+                            lastSelectedEntity[0] = created;
+                            prev_x = drawx;
+                            prev_y = drawy;
+                        }
+                        editorHoldingSprite = false;
+                        editorSpriteAwaitRelease = false;
+                        editorHeldSpriteIndex = -1;
+                        mousestatus[SDL_BUTTON_LEFT] = 0;
+                    }
+                }
+
+				// Set the Cursor to the corresponding tool. ImGui owns cursor routing in modern mode.
+				if ( !useModernEditorUI ) switch ( selectedTool )
 				{
 					case 0: // Pencil
 						SDL_SetCursor(cursorPencil);
@@ -2248,119 +3291,165 @@ int main(int argc, char** argv)
 					case 4: // Fill
 						SDL_SetCursor(cursorFill);
 						break;
+					case 5: // Eraser
+						SDL_SetCursor(cursorEraser);
+						break;
+					case 6: // Rectangle
+						SDL_SetCursor(cursorRect);
+						break;
+					case 7: // Ellipse
+						SDL_SetCursor(cursorCircle);
+						break;
 					default:
 						SDL_SetCursor(cursorArrow);
 						break;
 				}
 
-				// Move Entities
-				if ( map.entities->first != NULL && viewsprites && allowediting )
+				// Alt+left-click is a temporary eyedropper shortcut for any paint tool.
+				if ( !editorHoldingSprite && (keystatus[SDLK_LALT] || keystatus[SDLK_RALT]) && mousestatus[SDL_BUTTON_LEFT] )
 				{
-					for ( node = map.entities->first; node != NULL; node = nextnode )
+					if ( map.tiles && drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
 					{
-						nextnode = node->next;
-						entity = (Entity*)node->element;
-						if ( entity == selectedEntity[0] )
-						{
-							if ( mousestatus[SDL_BUTTON_LEFT] )
-							{
-								if ( newwindow == 0 )
-								{
-									// if the entity moved from where it was picked up, or if the sprite was right click duplicated, store an undo.
-									if ( selectedEntity[0]->x / 16 != prev_x || selectedEntity[0]->y / 16 != prev_y || duplicatedSprite )
-									{
-										duplicatedSprite = false;
-										makeUndo();
-									}
-								}
-								mousestatus[SDL_BUTTON_LEFT] = 0;
-								selectedEntity[0] = NULL;
-								break;
-							}
-							else if ( mousestatus[SDL_BUTTON_RIGHT] )
-							{
-								if ( newwindow == 0 )
-								{
-									// if previous sprite was duplicated and another right click is registered, store an undo.
-									if ( duplicatedSprite )
-									{
-										makeUndo();
-									}
-									duplicatedSprite = true;
-								}
-								selectedEntity[0] = newEntity(entity->sprite, 0, map.entities, nullptr);
-								
-								setSpriteAttributes(selectedEntity[0], entity, lastSelectedEntity[0]);
-
-								lastSelectedEntity[0] = selectedEntity[0];
-
-								mousestatus[SDL_BUTTON_RIGHT] = 0;
-								break;
-							}
-							entity->x = (long)(drawx << 4);
-							entity->y = (long)(drawy << 4);
-						}
-						else
-						{
-							if ( (omousex + camx) >> TEXTUREPOWER == entity->x / 16 && (omousey + camy) >> TEXTUREPOWER == entity->y / 16 )
-							{
-								if ( mousestatus[SDL_BUTTON_LEFT] && selectedTool == 1 )
-								{
-									// select sprite
-									selectedEntity[0] = entity;
-									lastSelectedEntity[0] = selectedEntity[0];
-									prev_x = entity->x / 16;
-									prev_y = entity->y / 16;
-									mousestatus[SDL_BUTTON_LEFT] = 0;
-									if ( newwindow == 0 && selectedEntity[0] != NULL )
-									{
-										makeUndo();
-									}
-								}
-								else if ( mousestatus[SDL_BUTTON_RIGHT] && selectedTool == 1 )
-								{
-									// duplicate sprite
-									duplicatedSprite = true;
-									if ( newwindow == 0 )
-									{
-										makeUndo();
-									}
-									selectedEntity[0] = newEntity(entity->sprite, 0, map.entities, nullptr);
-									lastSelectedEntity[0] = selectedEntity[0];
-
-									setSpriteAttributes(selectedEntity[0], entity, entity);
-
-									mousestatus[SDL_BUTTON_RIGHT] = 0;
-								}
-							}
-						}
+						selectedTile = map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height];
+						updateRecentTileList(selectedTile);
 					}
+					selectedEntity[0] = nullptr;
+					mousestatus[SDL_BUTTON_LEFT] = 0;
+					savedundo = false;
 				}
 
+				// The eyedropper is a tile-sampling action, never a sprite drag.
+				// Clear any stale sprite selection when it is activated and process it
+				// before the sprite movement/selection path below.
+				if ( selectedTool == 8 && mousestatus[SDL_BUTTON_LEFT] && !leftMouseToolOverride )
+				{
+					if ( map.tiles && drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
+					{
+						selectedTile = map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height];
+						updateRecentTileList(selectedTile);
+					}
+					selectedEntity[0] = nullptr;
+					mousestatus[SDL_BUTTON_LEFT] = 0;
+				}
+
+                // Move Entities
+                Entity* hitEntity = nullptr;
+                if (mouseActionTool != 8 && map.entities->first != NULL && viewsprites && allowediting)
+                {
+                    for (node = map.entities->first; node != NULL; node = nextnode)
+                    {
+                        nextnode = node->next;
+                        entity = (Entity*)node->element;
+                        if (entity == selectedEntity[0])
+                        {
+                            if (mousestatus[SDL_BUTTON_LEFT])
+                            {
+                                if (newwindow == 0)
+                                {
+                                    // If the entity moved from where it was picked up, or if
+                                    // the sprite was right-click duplicated, store an undo.
+                                    if (selectedEntity[0]->x / 16 != prev_x
+                                        || selectedEntity[0]->y / 16 != prev_y || duplicatedSprite)
+                                    {
+                                        duplicatedSprite = false;
+                                        makeUndo();
+                                    }
+                                }
+                                mousestatus[SDL_BUTTON_LEFT] = 0;
+                                selectedEntity[0] = NULL;
+                                break;
+                            }
+                            else if (mousestatus[SDL_BUTTON_RIGHT] && mouseActionTool == 1)
+                            {
+                                if (newwindow == 0)
+                                {
+                                    if (duplicatedSprite)
+                                    {
+                                        makeUndo();
+                                    }
+                                    duplicatedSprite = true;
+                                }
+                                selectedEntity[0] = newEntity(entity->sprite, 0, map.entities, nullptr);
+                                setSpriteAttributes(selectedEntity[0], entity, lastSelectedEntity[0]);
+                                lastSelectedEntity[0] = selectedEntity[0];
+                                mousestatus[SDL_BUTTON_RIGHT] = 0;
+                                break;
+                            }
+                            if (!leftMouseToolOverride && !rightMouseToolOverride)
+                            {
+                                entity->x = static_cast<real_t>(drawx << 4);
+                                entity->y = static_cast<real_t>(drawy << 4);
+                            }
+                        }
+                        else if (editorEntityHitTest(entity, omousex, omousey, ocamx, ocamy))
+                        {
+                            // drawEntities2D() draws first-to-last. The final match
+                            // is therefore the visually topmost sprite at this point.
+                            hitEntity = entity;
+                        }
+                    }
+
+                    // Use the effective mouse tool, including configured mouse
+                    // bindings. Previously those bindings could silently disable
+                    // sprite selection even when assigned to the Point tool.
+                    if (hitEntity && mouseActionTool == 1)
+                    {
+                        if (mousestatus[SDL_BUTTON_LEFT])
+                        {
+                            selectedEntity[0] = hitEntity;
+                            lastSelectedEntity[0] = selectedEntity[0];
+                            prev_x = hitEntity->x / 16;
+                            prev_y = hitEntity->y / 16;
+                            mousestatus[SDL_BUTTON_LEFT] = 0;
+                        }
+                        else if (mousestatus[SDL_BUTTON_RIGHT])
+                        {
+                            duplicatedSprite = true;
+                            if (newwindow == 0)
+                            {
+                                makeUndo();
+                            }
+                            selectedEntity[0] = newEntity(hitEntity->sprite, 0, map.entities, nullptr);
+                            lastSelectedEntity[0] = selectedEntity[0];
+                            setSpriteAttributes(selectedEntity[0], hitEntity, hitEntity);
+                            mousestatus[SDL_BUTTON_RIGHT] = 0;
+                        }
+                    }
+                }
+
 				// Modify World
-				if ( mousestatus[SDL_BUTTON_LEFT] && selectedEntity[0] == NULL )
+				if ( (mousestatus[SDL_BUTTON_LEFT] || rightMouseToolOverride) && (selectedEntity[0] == NULL || mouseActionTool == 8) )
 				{
 					if ( allowediting )
 					{
-						if ( !savedundo )
+						if ( mouseActionTool != 8 && !savedundo )
 						{
 							savedundo = true;
 							makeUndo();
 						}
 						if ( !pasting )   // Not Pasting, Normal Editing Mode
 						{
-							if ( selectedTool == 0 )		// Process Pencil Tool functionality
+							if ( mouseActionTool == 0 )		// Process Pencil Tool functionality
 							{
 								if ( drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
 								{
-									map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height] = selectedTile;
+									map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height] = (randomPaletteTexturing ? editorRandomPaletteTile() : selectedTile);
 								}
 							}
-							else if ( selectedTool == 1 )	// Process Point Tool functionality
+							else if ( mouseActionTool == 1 )	// Process Point Tool functionality
 							{
 								// All functionality of the Point Tool is encapsulated above in the "Move Entities" section
 							}
-							else if ( selectedTool == 2 )	// Process Brush Tool functionality
+                            else if ( mouseActionTool == 8 ) // Process eyedropper
+                            {
+                                if (map.tiles && drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height)
+                                {
+                                    selectedTile = map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height];
+                                    updateRecentTileList(selectedTile);
+                                }
+                                mousestatus[mouseActionButton] = 0;
+                            }
+							else if ( mouseActionTool == 2 )	// Process Brush Tool functionality
 							{
 								for ( x = drawx - 1; x <= drawx + 1; x++ )
 								{
@@ -2370,13 +3459,13 @@ int main(int argc, char** argv)
 										{
 											if ( x >= 0 && x < map.width && y >= 0 && y < map.height )
 											{
-												map.tiles[drawlayer + y * MAPLAYERS + x * MAPLAYERS * map.height] = selectedTile;
+												map.tiles[drawlayer + y * MAPLAYERS + x * MAPLAYERS * map.height] = (randomPaletteTexturing ? editorRandomPaletteTile() : selectedTile);
 											}
 										}
 									}
 								}
 							}
-							else if ( selectedTool == 3 )	// Process Select Tool functionality
+							else if ( mouseActionTool == 3 )	// Process Select Tool functionality
 							{
 								if ( selectingspace == false )
 								{
@@ -2424,12 +3513,53 @@ int main(int argc, char** argv)
 									}
 								}
 							}
-							else if ( selectedTool == 4 )	// Process Fill Tool functionality
+							else if ( mouseActionTool == 4 )	// Process Fill Tool functionality
 							{
 								if ( drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
 								{
 									editFill(drawx, drawy, drawlayer, selectedTile);
 								}
+							}
+							else if ( mouseActionTool == 5 )	// Process Eraser Tool functionality
+							{
+								// Erase the tile under the cursor, plus any sprite sitting on that tile.
+								if ( drawx >= 0 && drawx < map.width && drawy >= 0 && drawy < map.height )
+								{
+									map.tiles[drawlayer + drawy * MAPLAYERS + drawx * MAPLAYERS * map.height] = 0;
+									if ( map.entities->first != NULL && viewsprites )
+									{
+										node = map.entities->first;
+										while ( node != NULL )
+										{
+											nextnode = node->next;
+											entity = (Entity*)node->element;
+											if ( entity->x / 16 == drawx && entity->y / 16 == drawy )
+											{
+												if ( selectedEntity[0] == entity )
+												{
+													selectedEntity[0] = NULL;
+													lastSelectedEntity[0] = NULL;
+												}
+												list_RemoveNode(node);
+											}
+											node = nextnode;
+										}
+									}
+								}
+							}
+							else if ( mouseActionTool == 6 || mouseActionTool == 7 )
+							{
+								// Only record the drag bounds here. The shape is committed once
+								// on mouse release so it cannot smear while dragging.
+								if ( !shapeDragging )
+								{
+									shapeDragging = true;
+									shapeTool = mouseActionTool;
+									shapeStartX = drawx;
+									shapeStartY = drawy;
+								}
+								shapeEndX = drawx;
+								shapeEndY = drawy;
 							}
 						}
 						else
@@ -2454,12 +3584,14 @@ int main(int argc, char** argv)
 						}
 					}
 				}
+
 				else if ( !mousestatus[SDL_BUTTON_LEFT] )
 				{
 					selectingspace = false;
+					if (shapeDragging) commitEditorShape();
 					savedundo = false;
 				}
-				if ( mousestatus[SDL_BUTTON_RIGHT] && selectedEntity[0] == NULL )
+				if ( mousestatus[SDL_BUTTON_RIGHT] && selectedEntity[0] == NULL && editorRightMouseTool < 0 )
 				{
 					if ( selectedTool != 3 )
 					{
@@ -2477,7 +3609,12 @@ int main(int argc, char** argv)
 			}
 			else
 			{
-				SDL_SetCursor(cursorArrow);
+				if ( !useModernEditorUI ) SDL_SetCursor(cursorArrow);
+			}
+			if ( !mousestatus[SDL_BUTTON_LEFT] && shapeDragging )
+			{
+				commitEditorShape();
+				savedundo = false;
 			}
 
 			// main drawing
@@ -2499,16 +3636,28 @@ int main(int argc, char** argv)
 				}
 				if ( selectedarea )
 				{
-					pos.x = (selectedarea_x1 << TEXTUREPOWER) - camx;
-					pos.y = (selectedarea_y1 << TEXTUREPOWER) - camy;
-					pos.w = (selectedarea_x2 - selectedarea_x1 + 1) << TEXTUREPOWER;
-					pos.h = (selectedarea_y2 - selectedarea_y1 + 1) << TEXTUREPOWER;
+					pos.x = ((selectedarea_x1 << TEXTUREPOWER) - camx) * editorZoom;
+					pos.y = ((selectedarea_y1 << TEXTUREPOWER) - camy) * editorZoom;
+					pos.w = ((selectedarea_x2 - selectedarea_x1 + 1) << TEXTUREPOWER) * editorZoom;
+					pos.h = ((selectedarea_y2 - selectedarea_y1 + 1) << TEXTUREPOWER) * editorZoom;
 					drawRect(&pos, makeColorRGB(255, 255, 255), 127);
 				}
 				if ( viewsprites )
 				{
 					drawEntities2D(camx, camy);
 				}
+                if ( editorHoldingSprite && editorHeldSpriteIndex >= 0
+                    && static_cast<Uint32>(editorHeldSpriteIndex) < numsprites
+                    && sprites && sprites[editorHeldSpriteIndex] && allowediting )
+                {
+                    SDL_Rect heldPreview = {
+                        (int)(((drawx << TEXTUREPOWER) - camx) * editorZoom),
+                        (int)(((drawy << TEXTUREPOWER) - camy) * editorZoom),
+                        (int)(sprites[editorHeldSpriteIndex]->w * editorZoom),
+                        (int)(sprites[editorHeldSpriteIndex]->h * editorZoom)
+                    };
+                    drawImageScaled(sprites[editorHeldSpriteIndex], nullptr, &heldPreview);
+                }
 				if ( showgrid )
 				{
 					drawGrid(camx, camy);
@@ -2516,10 +3665,20 @@ int main(int argc, char** argv)
 			}
 			else
 			{
-				camera.winx = 0;
-				camera.winy = 16;
-				camera.winw = xres - 128;
-				camera.winh = yres - 32;
+				if ( useModernEditorUI )
+				{
+					camera.winx = 76;
+					camera.winy = 28;
+					camera.winw = xres - camera.winx - (toolbox ? 304 : 0);
+					camera.winh = yres - camera.winy - (statusbar ? 28 : 0);
+				}
+				else
+				{
+					camera.winx = 0;
+					camera.winy = 16;
+					camera.winw = xres - 128;
+					camera.winh = yres - 32;
+				}
 				light = addLight(camera.x, camera.y, "editor");
 				for ( node = map.entities->first; node != NULL; node = node->next )
 				{
@@ -2535,7 +3694,7 @@ int main(int argc, char** argv)
 				//drawFloors(&camera);
 				drawEntities3D(&camera, REALCOLORS);
 				glEndCamera(&camera, false, map);
-				printTextFormatted(font8x8_bmp, 8, yres - 64, "x = %3.3f\ny = %3.3f\nz = %3.3f\nang = %3.3f\nfps = %3.1f", camera.x, camera.y, camera.z, camera.ang, fps);
+				printTextFormatted(font8x8_bmp, useModernEditorUI ? 84 : 8, yres - 64, "x = %3.3f\ny = %3.3f\nalt = %3.3f\nang = %3.3f\nfps = %3.1f", camera.x, camera.y, -camera.z, camera.ang, fps);
 				list_RemoveNode(light->node);
 				for ( node = map.entities->first; node != NULL; node = node->next )
 				{
@@ -2545,7 +3704,8 @@ int main(int argc, char** argv)
 				}
 			}
 
-			// primary interface
+			// Primary interface. The modern editor draws its own chrome at the end of the frame.
+			if ( !useModernEditorUI )			{
 			drawWindowFancy(0, 0, xres, 16);
 			if ( toolbox )
 			{
@@ -2818,6 +3978,8 @@ int main(int argc, char** argv)
 			{
 				butAbout->visible = 0;
 				butEditorControls->visible = 0;
+			}
+
 			}
 
 			// subwindows
@@ -9304,9 +10466,21 @@ int main(int argc, char** argv)
 
 						printTextFormattedColor(font8x8_bmp, textColumnLeft, pady + spacing, colorHeader, "Navigation:");
 						spacing += 12;
-						strcpy(helptext, "Move Camera/View:                   Arrow Keys");
+						strcpy(helptext, "2D Pan / 3D Forward:                UP/DOWN or W/S");
 						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
 						spacing += 12;
+                        strcpy(helptext, "3D Turn:                            LEFT / RIGHT");
+                        printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+                        spacing += 12;
+                        strcpy(helptext, "3D Strafe:                          A / D");
+                        printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+                        spacing += 12;
+                        strcpy(helptext, "3D Altitude:                        E / Q, PgUp / PgDn, Wheel");
+                        printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+                        spacing += 12;
+                        strcpy(helptext, "3D Look Tilt:                       HOME / END");
+                        printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+                        spacing += 12;
 						strcpy(helptext, "Change Current Wall Layer:          SHIFT + Scrollwheel");
 						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
 						spacing += 12;
@@ -9314,6 +10488,15 @@ int main(int argc, char** argv)
 						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
 						spacing += 12;
 						strcpy(helptext, "Toggle First Person Camera:         F");
+						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+						spacing += 12;
+						strcpy(helptext, "Zoom In:                           CTRL + EQUALS");
+						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+						spacing += 12;
+						strcpy(helptext, "Zoom Out:                          CTRL + MINUS");
+						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
+						spacing += 12;
+						strcpy(helptext, "Reset Zoom:                        CTRL + 0");
 						printTextFormatted(font8x8_bmp, textColumnLeft, pady + spacing, helptext);
 
 						spacing += 16;
@@ -9466,549 +10649,613 @@ int main(int argc, char** argv)
 			}
 			else
 			{
-				if ( SDL_IsTextInputActive() )
+                // In 3D mode the keys are reserved for camera navigation. The
+                // legacy 2D shortcuts below otherwise consume A/D/E and the
+                // arrow keys before mainLogic can use them. Keep F available
+                // as the exit shortcut in the legacy UI.
+                if (mode3d && !useModernEditorUI && keystatus[SDLK_f])
+                {
+                    keystatus[SDLK_f] = 0;
+                    button3DMode(nullptr);
+                }
+				// ImGui owns keyboard input while a UI field is focused. Keep the
+				// legacy text-input and shortcut path untouched everywhere else.
+				if (mode3d)
+                {
+                    // Free-fly navigation is handled by mainLogic().
+                }
+                else if ( !useModernEditorUI || !EditorUI::wantsKeyboard() )
 				{
-					SDL_StopTextInput();
-				}
+					if ( !useModernEditorUI && SDL_IsTextInputActive() )
+					{
+						SDL_StopTextInput();
+					}
 
-				// handle hotkeys
-				if ( keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL] )
-				{
-					if ( keystatus[SDLK_n] && !keystatus[SDLK_LSHIFT] && !keystatus[SDLK_RSHIFT] )
+					// handle hotkeys
+					if ( !useModernEditorUI && (keystatus[SDLK_LCTRL] || keystatus[SDLK_RCTRL]) )
 					{
-						keystatus[SDLK_n] = 0;
-						buttonNew(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_s] )
-					{
-						keystatus[SDLK_s] = 0;
-						buttonSave(NULL);
-					}
-					if ( keystatus[SDLK_o] )
-					{
-						keystatus[SDLK_o] = 0;
-						buttonOpen(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_x] )
-					{
-						keystatus[SDLK_x] = 0;
-						buttonCut(NULL);
-					}
-					if ( keystatus[SDLK_c] )
-					{
-						keystatus[SDLK_c] = 0;
-						buttonCopy(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_v] )
-					{
-						keystatus[SDLK_v] = 0;
-						buttonPaste(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_a] )
-					{
-						keystatus[SDLK_a] = 0;
-						buttonSelectAll(NULL);
-						reselectEntityGroup();
-					}
-					if ( keystatus[SDLK_z] )
-					{
-						keystatus[SDLK_z] = 0;
-						buttonUndo(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_y] )
-					{
-						keystatus[SDLK_y] = 0;
-						buttonRedo(NULL);
-						groupedEntities.clear();
-					}
-					if ( keystatus[SDLK_g] )
-					{
-						keystatus[SDLK_g] = 0;
-						buttonGrid(NULL);
-					}
-					if ( keystatus[SDLK_d] )
-					{
-						keystatus[SDLK_d] = 0;
-						buttonOpenDirectory(NULL);
-					}
-					if ( keystatus[SDLK_t] )
-					{
-						keystatus[SDLK_t] = 0;
-						buttonToolbox(NULL);
-					}
-					if ( keystatus[SDLK_e] )
-					{
-						keystatus[SDLK_e] = 0;
-						buttonViewSprites(NULL);
-					}
-					if ( keystatus[SDLK_l] )
-					{
-						keystatus[SDLK_l] = 0;
-						buttonAllLayers(NULL);
-					}
-					if ( keystatus[SDLK_h] )
-					{
-						keystatus[SDLK_h] = 0;
-						buttonHoverText(NULL);
-					}
-					if ( keystatus[SDLK_i] )
-					{
-						keystatus[SDLK_i] = 0;
-						buttonStatusBar(NULL);
-					}
-					if ( keystatus[SDLK_m] )
-					{
-						keystatus[SDLK_m] = 0;
-						buttonAttributes(NULL);
-					}
-					//Cycle layer up.
-					if ( keystatus[SDLK_u] )
-					{
-						keystatus[SDLK_u] = 0;
-						drawlayer = std::min(drawlayer + 1, MAPLAYERS - 1);
-					}
-					//Cycle layer down.
-					if ( keystatus[SDLK_p] )
-					{
-						keystatus[SDLK_p] = 0;
-						drawlayer = std::max(drawlayer - 1, 0);
-					}
-					if ( keystatus[SDLK_LSHIFT] || keystatus[SDLK_RSHIFT] )
-					{
-						if ( keystatus[SDLK_n] )
+						if ( keystatus[SDLK_n] && !keystatus[SDLK_LSHIFT] && !keystatus[SDLK_RSHIFT] )
 						{
 							keystatus[SDLK_n] = 0;
-							buttonClearMap(NULL);
+							buttonNew(NULL);
 							groupedEntities.clear();
 						}
-					}
-					if ( keystatus[SDLK_DOWN] )
-					{
-						keystatus[SDLK_DOWN] = 0;
-						// move selection
-						if ( selectedarea_y2 < map.height - 1 )
+						if ( keystatus[SDLK_s] )
 						{
-							selectedarea_y2 += 1;
-							if ( selectedarea_y1 < map.height - 1 )
-							{
-								selectedarea_y1 += 1;
-							}
+							keystatus[SDLK_s] = 0;
+							buttonSave(NULL);
+						}
+						if ( keystatus[SDLK_o] )
+						{
+							keystatus[SDLK_o] = 0;
+							buttonOpen(NULL);
+							groupedEntities.clear();
+						}
+						if ( keystatus[SDLK_x] )
+						{
+							keystatus[SDLK_x] = 0;
+							buttonCut(NULL);
+						}
+						if ( keystatus[SDLK_c] )
+						{
+							keystatus[SDLK_c] = 0;
+							buttonCopy(NULL);
+							groupedEntities.clear();
+						}
+						if ( keystatus[SDLK_v] )
+						{
+							keystatus[SDLK_v] = 0;
+							buttonPaste(NULL);
+							groupedEntities.clear();
+						}
+						if ( keystatus[SDLK_a] )
+						{
+							keystatus[SDLK_a] = 0;
+							buttonSelectAll(NULL);
 							reselectEntityGroup();
 						}
-					}
-					else if ( keystatus[SDLK_UP] )
-					{
-						keystatus[SDLK_UP] = 0;
-						// move selection
-						if ( selectedarea_y1 > 0 )
+						if ( keystatus[SDLK_z] )
 						{
-							selectedarea_y1 -= 1;
-							if ( selectedarea_y2 > 0 )
-							{
-								selectedarea_y2 -= 1;
-							}
-							reselectEntityGroup();
+							keystatus[SDLK_z] = 0;
+							buttonUndo(NULL);
+							groupedEntities.clear();
 						}
-					}
-					else if ( keystatus[SDLK_LEFT] )
-					{
-						keystatus[SDLK_LEFT] = 0;
-						// move selection
-						if ( selectedarea_x1 > 0 )
+						if ( keystatus[SDLK_y] )
 						{
-							selectedarea_x1 -= 1;
-							if ( selectedarea_x2 > 0 )
-							{
-								selectedarea_x2 -= 1;
-							}
-							reselectEntityGroup();
+							keystatus[SDLK_y] = 0;
+							buttonRedo(NULL);
+							groupedEntities.clear();
 						}
-					}
-					else if ( keystatus[SDLK_RIGHT] )
-					{
-						keystatus[SDLK_RIGHT] = 0;
-						// move selection
-						if ( selectedarea_x2 < map.width - 1 )
+						if ( keystatus[SDLK_g] )
 						{
-							selectedarea_x2 += 1;
-							if ( selectedarea_x1 < map.width - 1 )
-							{
-								selectedarea_x1 += 1;
-							}
-							reselectEntityGroup();
+							keystatus[SDLK_g] = 0;
+							buttonGrid(NULL);
 						}
-					}
-				}
-				else
-				{
-					if ( keystatus[SDLK_LSHIFT] || keystatus[SDLK_RSHIFT] )
-					{
+						if ( keystatus[SDLK_d] )
+						{
+							keystatus[SDLK_d] = 0;
+							buttonOpenDirectory(NULL);
+						}
+						if ( keystatus[SDLK_t] )
+						{
+							keystatus[SDLK_t] = 0;
+							buttonToolbox(NULL);
+						}
+						if ( keystatus[SDLK_e] )
+						{
+							keystatus[SDLK_e] = 0;
+							buttonViewSprites(NULL);
+						}
+						if ( keystatus[SDLK_l] )
+						{
+							keystatus[SDLK_l] = 0;
+							buttonAllLayers(NULL);
+						}
+						if ( keystatus[SDLK_h] )
+						{
+							keystatus[SDLK_h] = 0;
+							buttonHoverText(NULL);
+						}
+						if ( keystatus[SDLK_i] )
+						{
+							keystatus[SDLK_i] = 0;
+							buttonStatusBar(NULL);
+						}
+						if ( keystatus[SDLK_m] )
+						{
+							keystatus[SDLK_m] = 0;
+							buttonAttributes(NULL);
+						}
+						//Cycle layer up.
+						if ( keystatus[SDLK_u] )
+						{
+							keystatus[SDLK_u] = 0;
+							drawlayer = std::min(drawlayer + 1, MAPLAYERS - 1);
+						}
+						//Cycle layer down.
+						if ( keystatus[SDLK_p] )
+						{
+							keystatus[SDLK_p] = 0;
+							drawlayer = std::max(drawlayer - 1, 0);
+						}
+						if ( keystatus[SDLK_LSHIFT] || keystatus[SDLK_RSHIFT] )
+						{
+							if ( keystatus[SDLK_n] )
+							{
+								keystatus[SDLK_n] = 0;
+								buttonClearMap(NULL);
+								groupedEntities.clear();
+							}
+						}
 						if ( keystatus[SDLK_DOWN] )
 						{
 							keystatus[SDLK_DOWN] = 0;
-							// resize selection
-							if ( selectedarea_y2 < map.height - 1 && !moveSelectionNegativeY )
+							// move selection
+							if ( selectedarea_y2 < map.height - 1 )
 							{
 								selectedarea_y2 += 1;
+								if ( selectedarea_y1 < map.height - 1 )
+								{
+									selectedarea_y1 += 1;
+								}
 								reselectEntityGroup();
 							}
-							else if ( selectedarea_y1 < selectedarea_y2
-								&& selectedarea_y1 < map.height - 1 && moveSelectionNegativeY )
+						}
+						else if ( keystatus[SDLK_UP] )
+						{
+							keystatus[SDLK_UP] = 0;
+							// move selection
+							if ( selectedarea_y1 > 0 )
 							{
-								selectedarea_y1 += 1;
+								selectedarea_y1 -= 1;
+								if ( selectedarea_y2 > 0 )
+								{
+									selectedarea_y2 -= 1;
+								}
 								reselectEntityGroup();
 							}
-							else if ( selectedarea_y1 == selectedarea_y2 )
+						}
+						else if ( keystatus[SDLK_LEFT] )
+						{
+							keystatus[SDLK_LEFT] = 0;
+							// move selection
+							if ( selectedarea_x1 > 0 )
 							{
-								moveSelectionNegativeY = false;
-								if ( selectedarea_y2 < map.height - 1 )
+								selectedarea_x1 -= 1;
+								if ( selectedarea_x2 > 0 )
+								{
+									selectedarea_x2 -= 1;
+								}
+								reselectEntityGroup();
+							}
+						}
+						else if ( keystatus[SDLK_RIGHT] )
+						{
+							keystatus[SDLK_RIGHT] = 0;
+							// move selection
+							if ( selectedarea_x2 < map.width - 1 )
+							{
+								selectedarea_x2 += 1;
+								if ( selectedarea_x1 < map.width - 1 )
+								{
+									selectedarea_x1 += 1;
+								}
+								reselectEntityGroup();
+							}
+						}
+					}
+					else
+					{
+						if ( keystatus[SDLK_LSHIFT] || keystatus[SDLK_RSHIFT] )
+						{
+							if ( keystatus[SDLK_DOWN] )
+							{
+								keystatus[SDLK_DOWN] = 0;
+								// resize selection
+								if ( selectedarea_y2 < map.height - 1 && !moveSelectionNegativeY )
 								{
 									selectedarea_y2 += 1;
 									reselectEntityGroup();
+								}
+								else if ( selectedarea_y1 < selectedarea_y2
+									&& selectedarea_y1 < map.height - 1 && moveSelectionNegativeY )
+								{
+									selectedarea_y1 += 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_y1 == selectedarea_y2 )
+								{
+									moveSelectionNegativeY = false;
+									if ( selectedarea_y2 < map.height - 1 )
+									{
+										selectedarea_y2 += 1;
+										reselectEntityGroup();
+									}
+								}
+							}
+							else if ( keystatus[SDLK_UP] )
+							{
+								keystatus[SDLK_UP] = 0;
+								// resize selection
+								if ( selectedarea_y2 > selectedarea_y1 && !moveSelectionNegativeY )
+								{
+									selectedarea_y2 -= 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_y1 < selectedarea_y2 
+									&& selectedarea_y1 > 0 && moveSelectionNegativeY )
+								{
+									selectedarea_y1 -= 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_y1 == selectedarea_y2 )
+								{
+									moveSelectionNegativeY = true;
+									if ( selectedarea_y1 > 0 )
+									{
+										selectedarea_y1 -= 1;
+										reselectEntityGroup();
+									}
+								}
+							}
+							else if ( keystatus[SDLK_LEFT] )
+							{
+								keystatus[SDLK_LEFT] = 0;
+								// resize selection
+								if ( selectedarea_x2 > selectedarea_x1 && !moveSelectionNegativeX )
+								{
+									selectedarea_x2 -= 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_x1 < selectedarea_x2
+									&& selectedarea_x1 > 0 && moveSelectionNegativeX )
+								{
+									selectedarea_x1 -= 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_x1 == selectedarea_x2 )
+								{
+									moveSelectionNegativeX = true;
+									if ( selectedarea_x1 > 0 )
+									{
+										selectedarea_x1 -= 1;
+										reselectEntityGroup();
+									}
+								}
+							}
+							else if ( keystatus[SDLK_RIGHT] )
+							{
+								keystatus[SDLK_RIGHT] = 0;
+								// resize selection
+								if ( selectedarea_x2 < map.width - 1 && !moveSelectionNegativeX)
+								{
+									selectedarea_x2 += 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_x1 < selectedarea_x2
+									&& selectedarea_x1 < map.width - 1 && moveSelectionNegativeX )
+								{
+									selectedarea_x1 += 1;
+									reselectEntityGroup();
+								}
+								else if ( selectedarea_x1 == selectedarea_x2 )
+								{
+									moveSelectionNegativeX = false;
+									if ( selectedarea_x2 < map.width - 1 )
+									{
+										selectedarea_x2 += 1;
+										reselectEntityGroup();
+									}
+								}
+							}
+						}
+						if ( !useModernEditorUI && keystatus[SDLK_s] )
+						{
+							keystatus[SDLK_s] = 0;
+							spritepalette = 1;
+						}
+						if ( !useModernEditorUI && keystatus[SDLK_t] )
+						{
+							keystatus[SDLK_t] = 0;
+							tilepalette = 1;
+						}
+						if ( !useModernEditorUI && keystatus[SDLK_f] )
+						{
+							keystatus[SDLK_f] = 0;
+							button3DMode(NULL);
+						}
+					}
+					if ( keystatus[SDLK_LALT] || keystatus[SDLK_RALT] )
+					{
+						if ( !useModernEditorUI )
+						{
+							if ( keystatus[SDLK_f] )
+							{
+								keystatus[SDLK_f] = 0;
+								menuVisible = 1;
+							}
+							if ( keystatus[SDLK_e] )
+							{
+								keystatus[SDLK_e] = 0;
+								menuVisible = 2;
+							}
+							if ( keystatus[SDLK_v] )
+							{
+								keystatus[SDLK_v] = 0;
+								menuVisible = 3;
+							}
+							if ( keystatus[SDLK_m] )
+							{
+								keystatus[SDLK_m] = 0;
+								menuVisible = 4;
+							}
+							if ( keystatus[SDLK_h] )
+							{
+								keystatus[SDLK_h] = 0;
+								menuVisible = 5;
+							}
+						}
+						if ( keystatus[SDLK_F4] )
+						{
+							keystatus[SDLK_F4] = 0;
+							buttonExit(NULL);
+						}
+						if ( keystatus[SDLK_DOWN] )
+						{
+							keystatus[SDLK_DOWN] = 0;
+							// move entities
+							makeUndo();
+							if ( selectedarea_y2 < map.height - 1 )
+							{
+								for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
+								{
+									Entity* tmpEntity = *it;
+									tmpEntity->y += 16;
+								}
+								selectedarea_y2 += 1;
+								if ( selectedarea_y1 < map.height - 1 )
+								{
+									selectedarea_y1 += 1;
 								}
 							}
 						}
 						else if ( keystatus[SDLK_UP] )
 						{
 							keystatus[SDLK_UP] = 0;
-							// resize selection
-							if ( selectedarea_y2 > selectedarea_y1 && !moveSelectionNegativeY )
+							// move entities
+							makeUndo();
+							if ( selectedarea_y1 > 0 )
 							{
-								selectedarea_y2 -= 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_y1 < selectedarea_y2 
-								&& selectedarea_y1 > 0 && moveSelectionNegativeY )
-							{
-								selectedarea_y1 -= 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_y1 == selectedarea_y2 )
-							{
-								moveSelectionNegativeY = true;
-								if ( selectedarea_y1 > 0 )
+								for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
 								{
-									selectedarea_y1 -= 1;
-									reselectEntityGroup();
+									Entity* tmpEntity = *it;
+									tmpEntity->y -= 16;
+								}
+								selectedarea_y1 -= 1;
+								if ( selectedarea_y2 > 0 )
+								{
+									selectedarea_y2 -= 1;
 								}
 							}
 						}
 						else if ( keystatus[SDLK_LEFT] )
 						{
 							keystatus[SDLK_LEFT] = 0;
-							// resize selection
-							if ( selectedarea_x2 > selectedarea_x1 && !moveSelectionNegativeX )
+							// move entities
+							makeUndo();
+							if ( selectedarea_x1 > 0 )
 							{
-								selectedarea_x2 -= 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_x1 < selectedarea_x2
-								&& selectedarea_x1 > 0 && moveSelectionNegativeX )
-							{
-								selectedarea_x1 -= 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_x1 == selectedarea_x2 )
-							{
-								moveSelectionNegativeX = true;
-								if ( selectedarea_x1 > 0 )
+								for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
 								{
-									selectedarea_x1 -= 1;
-									reselectEntityGroup();
+									Entity* tmpEntity = *it;
+									tmpEntity->x -= 16;
+								}
+								selectedarea_x1 -= 1;
+								if ( selectedarea_x2 > 0 )
+								{
+									selectedarea_x2 -= 1;
 								}
 							}
 						}
 						else if ( keystatus[SDLK_RIGHT] )
 						{
 							keystatus[SDLK_RIGHT] = 0;
-							// resize selection
-							if ( selectedarea_x2 < map.width - 1 && !moveSelectionNegativeX)
+							// move entities
+							makeUndo();
+							if ( selectedarea_x2 < map.width - 1 )
 							{
-								selectedarea_x2 += 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_x1 < selectedarea_x2
-								&& selectedarea_x1 < map.width - 1 && moveSelectionNegativeX )
-							{
-								selectedarea_x1 += 1;
-								reselectEntityGroup();
-							}
-							else if ( selectedarea_x1 == selectedarea_x2 )
-							{
-								moveSelectionNegativeX = false;
-								if ( selectedarea_x2 < map.width - 1 )
+								for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
 								{
-									selectedarea_x2 += 1;
-									reselectEntityGroup();
+									Entity* tmpEntity = *it;
+									tmpEntity->x += 16;
+								}
+								selectedarea_x2 += 1;
+								if ( selectedarea_x1 < map.width - 1 )
+								{
+									selectedarea_x1 += 1;
 								}
 							}
 						}
 					}
-					if ( keystatus[SDLK_s] )
+					if ( !useModernEditorUI && keystatus[SDLK_DELETE] )
 					{
-						keystatus[SDLK_s] = 0;
-						spritepalette = 1;
+						keystatus[SDLK_DELETE] = 0;
+						buttonDelete(NULL);
+						groupedEntities.clear();
 					}
-					if ( keystatus[SDLK_t] )
+					if ( !useModernEditorUI && keystatus[SDLK_c] )
 					{
-						keystatus[SDLK_t] = 0;
-						tilepalette = 1;
+						keystatus[SDLK_c] = 0;
+						buttonCycleSprites(NULL);
 					}
-					if ( keystatus[SDLK_f] )
+					if ( !useModernEditorUI && keystatus[SDLK_F1] )
 					{
-						keystatus[SDLK_f] = 0;
-						button3DMode(NULL);
+						keystatus[SDLK_F1] = 0;
+						buttonAbout(NULL);
 					}
-				}
-				if ( keystatus[SDLK_LALT] || keystatus[SDLK_RALT] )
-				{
-					if ( keystatus[SDLK_f] )
-					{
-						keystatus[SDLK_f] = 0;
-						menuVisible = 1;
-					}
-					if ( keystatus[SDLK_e] )
-					{
-						keystatus[SDLK_e] = 0;
-						menuVisible = 2;
-					}
-					if ( keystatus[SDLK_v] )
-					{
-						keystatus[SDLK_v] = 0;
-						menuVisible = 3;
-					}
-					if ( keystatus[SDLK_m] )
-					{
-						keystatus[SDLK_m] = 0;
-						menuVisible = 4;
-					}
-					if ( keystatus[SDLK_h] )
+					if ( !useModernEditorUI && keystatus[SDLK_h] )
 					{
 						keystatus[SDLK_h] = 0;
-						menuVisible = 5;
+						buttonEditorControls(NULL);
 					}
-					if ( keystatus[SDLK_F4] )
+					if ( !useModernEditorUI && keystatus[SDLK_EQUALS] && (SDL_GetModState() & KMOD_CTRL) )
 					{
-						keystatus[SDLK_F4] = 0;
-						buttonExit(NULL);
+						keystatus[SDLK_EQUALS] = 0;
+						editorZoomIn();
 					}
-					if ( keystatus[SDLK_DOWN] )
+					if ( !useModernEditorUI && keystatus[SDLK_MINUS] && (SDL_GetModState() & KMOD_CTRL) )
 					{
-						keystatus[SDLK_DOWN] = 0;
-						// move entities
+						keystatus[SDLK_MINUS] = 0;
+						editorZoomOut();
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_PLUS] && (SDL_GetModState() & KMOD_CTRL) )
+					{
+						keystatus[SDLK_KP_PLUS] = 0;
+						editorZoomIn();
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_MINUS] && (SDL_GetModState() & KMOD_CTRL) )
+					{
+						keystatus[SDLK_KP_MINUS] = 0;
+						editorZoomOut();
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_0] && (SDL_GetModState() & KMOD_CTRL) )
+					{
+						keystatus[SDLK_0] = 0;
+						editorZoomReset();
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_1] ) // Switch to Pencil Tool
+					{
+						keystatus[SDLK_1] = 0;
+						selectedTool = 0;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_2] ) // Switch to Point Tool
+					{
+						keystatus[SDLK_2] = 0;
+						selectedTool = 1;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_3] ) // Switch to Brush Tool
+					{
+						keystatus[SDLK_3] = 0;
+						selectedTool = 2;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_4] ) // Switch to Select Tool
+					{
+						keystatus[SDLK_4] = 0;
+						selectedTool = 3;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_5] ) // Switch to Fill Tool
+					{
+						keystatus[SDLK_5] = 0;
+						selectedTool = 4;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_6] ) // Switch to Eraser Tool
+					{
+						keystatus[SDLK_6] = 0;
+						selectedTool = 5;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_7] ) // Switch to Rectangle Tool
+					{
+						keystatus[SDLK_7] = 0;
+						selectedTool = 6;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_8] ) // Switch to Ellipse Tool
+					{
+						keystatus[SDLK_8] = 0;
+						selectedTool = 7;
+						selectedarea = false;
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_F2] )
+					{
+						keystatus[SDLK_F2] = 0;
 						makeUndo();
-						if ( selectedarea_y2 < map.height - 1 )
+						buttonSpriteProperties(NULL);
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_7] )
+					{
+						keystatus[SDLK_KP_7] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][0];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_8] )
+					{
+						keystatus[SDLK_KP_8] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][1];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_9] )
+					{
+						keystatus[SDLK_KP_9] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][2];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_4] )
+					{
+						keystatus[SDLK_KP_4] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][3];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_5] )
+					{
+						keystatus[SDLK_KP_5] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][4];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_6] )
+					{
+						keystatus[SDLK_KP_6] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][5];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_1] )
+					{
+						keystatus[SDLK_KP_1] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][6];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_2] )
+					{
+						keystatus[SDLK_KP_2] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][7];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_3] )
+					{
+						keystatus[SDLK_KP_3] = 0;
+						selectedTile = recentUsedTiles[recentUsedTilePalette][8];
+					}
+					if ( !useModernEditorUI && keystatus[SDLK_KP_PLUS] )
+					{
+						keystatus[SDLK_KP_PLUS] = 0;
+						recentUsedTilePalette++; //scroll through palettes 1-9
+						if ( recentUsedTilePalette == 9 )
 						{
-							for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
-							{
-								Entity* tmpEntity = *it;
-								tmpEntity->y += 16;
-							}
-							selectedarea_y2 += 1;
-							if ( selectedarea_y1 < map.height - 1 )
-							{
-								selectedarea_y1 += 1;
-							}
+							recentUsedTilePalette = 0;
 						}
 					}
-					else if ( keystatus[SDLK_UP] )
+					if ( !useModernEditorUI && keystatus[SDLK_KP_MINUS] )
 					{
-						keystatus[SDLK_UP] = 0;
-						// move entities
-						makeUndo();
-						if ( selectedarea_y1 > 0 )
+						keystatus[SDLK_KP_MINUS] = 0;
+						recentUsedTilePalette--; //scroll through palettes 1-9
+						if ( recentUsedTilePalette == -1 )
 						{
-							for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
-							{
-								Entity* tmpEntity = *it;
-								tmpEntity->y -= 16;
-							}
-							selectedarea_y1 -= 1;
-							if ( selectedarea_y2 > 0 )
-							{
-								selectedarea_y2 -= 1;
-							}
+							recentUsedTilePalette = 8;
 						}
 					}
-					else if ( keystatus[SDLK_LEFT] )
+					if ( !useModernEditorUI && keystatus[SDLK_KP_MULTIPLY] )
 					{
-						keystatus[SDLK_LEFT] = 0;
-						// move entities
-						makeUndo();
-						if ( selectedarea_x1 > 0 )
-						{
-							for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
-							{
-								Entity* tmpEntity = *it;
-								tmpEntity->x -= 16;
-							}
-							selectedarea_x1 -= 1;
-							if ( selectedarea_x2 > 0 )
-							{
-								selectedarea_x2 -= 1;
-							}
-						}
+						keystatus[SDLK_KP_MULTIPLY] = 0;
+						lockTilePalette[recentUsedTilePalette] = !lockTilePalette[recentUsedTilePalette]; // toggle lock/unlock
 					}
-					else if ( keystatus[SDLK_RIGHT] )
+					if ( !useModernEditorUI && keystatus[SDLK_F5] )
 					{
-						keystatus[SDLK_RIGHT] = 0;
-						// move entities
-						makeUndo();
-						if ( selectedarea_x2 < map.width - 1 )
-						{
-							for ( std::vector<Entity*>::iterator it = groupedEntities.begin(); it != groupedEntities.end(); ++it )
-							{
-								Entity* tmpEntity = *it;
-								tmpEntity->x += 16;
-							}
-							selectedarea_x2 += 1;
-							if ( selectedarea_x1 < map.width - 1 )
-							{
-								selectedarea_x1 += 1;
-							}
-						}
+						keystatus[SDLK_F5] = 0;
+						buttonOpenPrevMap(nullptr);
 					}
-				}
-				if ( keystatus[SDLK_DELETE] )
-				{
-					keystatus[SDLK_DELETE] = 0;
-					buttonDelete(NULL);
-					groupedEntities.clear();
-				}
-				if ( keystatus[SDLK_c] )
-				{
-					keystatus[SDLK_c] = 0;
-					buttonCycleSprites(NULL);
-				}
-				if ( keystatus[SDLK_F1] )
-				{
-					keystatus[SDLK_F1] = 0;
-					buttonAbout(NULL);
-				}
-				if ( keystatus[SDLK_h] )
-				{
-					keystatus[SDLK_h] = 0;
-					buttonEditorControls(NULL);
-				}
-				if ( keystatus[SDLK_1] ) // Switch to Pencil Tool
-				{
-					keystatus[SDLK_1] = 0;
-					selectedTool = 0;
-					selectedarea = false;
-				}
-				if ( keystatus[SDLK_2] ) // Switch to Point Tool
-				{
-					keystatus[SDLK_2] = 0;
-					selectedTool = 1;
-					selectedarea = false;
-				}
-				if ( keystatus[SDLK_3] ) // Switch to Brush Tool
-				{
-					keystatus[SDLK_3] = 0;
-					selectedTool = 2;
-					selectedarea = false;
-				}
-				if ( keystatus[SDLK_4] ) // Switch to Select Tool
-				{
-					keystatus[SDLK_4] = 0;
-					selectedTool = 3;
-					selectedarea = false;
-				}
-				if ( keystatus[SDLK_5] ) // Switch to Fill Tool
-				{
-					keystatus[SDLK_5] = 0;
-					selectedTool = 4;
-					selectedarea = false;
-				}
-				if ( keystatus[SDLK_F2] )
-				{
-					keystatus[SDLK_F2] = 0;
-					makeUndo();
-					buttonSpriteProperties(NULL);
-				}
-				if ( keystatus[SDLK_KP_7] )
-				{
-					keystatus[SDLK_KP_7] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][0];
-				}
-				if ( keystatus[SDLK_KP_8] )
-				{
-					keystatus[SDLK_KP_8] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][1];
-				}
-				if ( keystatus[SDLK_KP_9] )
-				{
-					keystatus[SDLK_KP_9] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][2];
-				}
-				if ( keystatus[SDLK_KP_4] )
-				{
-					keystatus[SDLK_KP_4] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][3];
-				}
-				if ( keystatus[SDLK_KP_5] )
-				{
-					keystatus[SDLK_KP_5] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][4];
-				}
-				if ( keystatus[SDLK_KP_6] )
-				{
-					keystatus[SDLK_KP_6] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][5];
-				}
-				if ( keystatus[SDLK_KP_1] )
-				{
-					keystatus[SDLK_KP_1] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][6];
-				}
-				if ( keystatus[SDLK_KP_2] )
-				{
-					keystatus[SDLK_KP_2] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][7];
-				}
-				if ( keystatus[SDLK_KP_3] )
-				{
-					keystatus[SDLK_KP_3] = 0;
-					selectedTile = recentUsedTiles[recentUsedTilePalette][8];
-				}
-				if ( keystatus[SDLK_KP_PLUS] )
-				{
-					keystatus[SDLK_KP_PLUS] = 0;
-					recentUsedTilePalette++; //scroll through palettes 1-9
-					if ( recentUsedTilePalette == 9 )
+					if ( !useModernEditorUI && keystatus[SDLK_F8] )
 					{
-						recentUsedTilePalette = 0;
+						keystatus[SDLK_F8] = 0;
+						buttonOpenNextMap(nullptr);
 					}
-				}
-				if ( keystatus[SDLK_KP_MINUS] )
-				{
-					keystatus[SDLK_KP_MINUS] = 0;
-					recentUsedTilePalette--; //scroll through palettes 1-9
-					if ( recentUsedTilePalette == -1 )
-					{
-						recentUsedTilePalette = 8;
 					}
-				}
-				if ( keystatus[SDLK_KP_MULTIPLY] )
-				{
-					keystatus[SDLK_KP_MULTIPLY] = 0;
-					lockTilePalette[recentUsedTilePalette] = !lockTilePalette[recentUsedTilePalette]; // toggle lock/unlock
-				}
-				if ( keystatus[SDLK_F5] )
-				{
-					keystatus[SDLK_F5] = 0;
-					buttonOpenPrevMap(nullptr);
-				}
-				if ( keystatus[SDLK_F8] )
-				{
-					keystatus[SDLK_F8] = 0;
-					buttonOpenNextMap(nullptr);
-				}
 			}
 			// process and draw buttons
 			handleButtons();
@@ -10307,17 +11554,29 @@ int main(int argc, char** argv)
 			}
 		}
 
+		// Draw the modern editor UI above the map. Existing picker screens and modal dialogs
+		// continue to use their original rendering and input paths.
+		if ( useModernEditorUI )
+		{
+			EditorUI::render();
+		}
+
 		// flip screen
 		GO_SwapBuffers(screen);
 		cycles++;
 	}
 
 	// deinit
+	EditorMCP::shutdown();
+	EditorUI::shutdown();
 	SDL_SetCursor(cursorArrow);
 	SDL_FreeCursor(cursorPencil);
 	SDL_FreeCursor(cursorPoint);
 	SDL_FreeCursor(cursorBrush);
 	SDL_FreeCursor(cursorFill);
+	SDL_FreeCursor(cursorEraser);
+	SDL_FreeCursor(cursorRect);
+	SDL_FreeCursor(cursorCircle);
 	if ( palette != NULL )
 	{
 		free(palette);

@@ -26,6 +26,9 @@
 #include "../prng.hpp"
 #include "../mod_tools.hpp"
 #include "../paths.hpp"
+#include "../stat.hpp"
+
+extern bool infMana;
 
 void castSpellInit(Uint32 caster_uid, spell_t* spell, bool usingSpellbook, bool usingTome)
 {
@@ -229,7 +232,7 @@ void castSpellInit(Uint32 caster_uid, spell_t* spell, bool usingSpellbook, bool 
 
 	}
 
-	if ( (caster->behavior == &actPlayer && stat->type == VAMPIRE) || (usingTome && spell->ID != SPELL_OVERCHARGE) )
+	if ( (caster->behavior == &actPlayer && stat->type == VAMPIRE) || (usingTome && spell->ID != SPELL_OVERCHARGE) || infMana)
 	{
 		// allow overexpending.
 	}
@@ -1357,9 +1360,16 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 				}
 			}
 		}
-		else if ( spell->ID == SPELL_JUMP )
+		else if ( spell->ID == SPELL_JUMP || spell->ID == SPELL_DARK_SACRIFICE )
 		{
-			if ( caster && castSpellProps )
+			if ( spell->ID == SPELL_DARK_SACRIFICE )
+			{
+				castDarkSacrifice(caster, spell, castSpellProps);
+			}
+			//else if ( spell->ID == SPELL_POWER_WORD_KILL ) {
+			//	castPowerWordKill(caster, spell, castSpellProps);
+			//}
+			else if ( caster && castSpellProps )
 			{
 				real_t oldx = caster->x;
 				real_t oldy = caster->y;
@@ -1371,12 +1381,10 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 				if ( caster->teleportAroundEntity(caster, 1, SPELL_JUMP) )
 				{
 					createParticleErupt(caster, 625);
-					// teleport success.
 					if ( multiplayer == SERVER )
 					{
 						serverSpawnMiscParticles(caster, PARTICLE_EFFECT_ERUPT, 625);
 					}
-
 					magicOnSpellCastEvent(caster, caster, nullptr, spell->ID, spell_t::SPELL_LEVEL_EVENT_DEFAULT | spellEventFlags, 1, allowedSkillup);
 				}
 				else
@@ -3243,8 +3251,7 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 				//playSoundEntity(caster, 167, 128);
 			}
 			}
-		else if ( spell->ID == SPELL_TABOO )
-		{
+		else if ( spell->ID == SPELL_TABOO ) {
 			if ( caster )
 			{
 				bool found = false;
@@ -3326,7 +3333,7 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 				spawnMagicEffectParticles(caster->x, caster->y, caster->z, 2341);
 				//playSoundEntity(caster, 167, 128);
 			}
-			}
+		}
 		else if ( spell->ID == SPELL_BOOBY_TRAP )
 		{
 			if ( caster )
@@ -3906,6 +3913,26 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 					wave->flags[UPDATENEEDED] = true;
 					spawnMagicEffectParticles(wave->x, wave->y, wave->z, 171);
 				}
+				spawnMagicEffectParticles(caster->x, caster->y, caster->z, 171);
+				playSoundEntity(caster, 171, 128);
+			}
+		}
+		else if ( spell->ID == SPELL_TIME_STOP )
+		{
+			if ( caster )
+			{
+				// time stop: a duration effect on the caster. The game loop's freeze filter
+				// (timeStopWorldFrozen / entityExemptFromTimeStop in game.cpp) keeps the
+				// caster's side ticking while the rest of the world stands still.
+				int duration = element->duration;
+				if ( duration < 1 )
+				{
+					// Entity::effectTimes() only counts a timer down while it is > 0, so a
+					// zero/negative duration would make the freeze permanent. Fall back to
+					// the default 1800 ticks (36 s at TICKS_PER_SECOND 50).
+					duration = 1800;
+				}
+				caster->setEffect(EFF_TIME_STOP, true, duration, true);
 				spawnMagicEffectParticles(caster->x, caster->y, caster->z, 171);
 				playSoundEntity(caster, 171, 128);
 			}
@@ -8780,6 +8807,13 @@ Entity* castSpell(Uint32 caster_uid, spell_t* spell, bool using_magicstaff, bool
 					missileEntity->sprite = 2189;
 				}
 			}
+			else if ( !strcmp(innerElement->element_internal_name, spellElement_powerWordKill.element_internal_name) )
+			{
+				if ( propulsion == PROPULSION_MISSILE )
+				{
+					missileEntity->sprite = 2189;
+				}
+			}
 			else if ( !strcmp(innerElement->element_internal_name, spellElement_acidSpray.element_internal_name) )
 			{
 				if ( propulsion == PROPULSION_MISSILE )
@@ -9635,4 +9669,60 @@ void createParticleFociDark(Entity* entity, int spellID, bool updateClients)
 		fx->flags[INVISIBLE] = true;
 		fx->scaley = 1.0;
 	}
+}
+bool castDarkSacrifice(Entity* caster, spell_t* spell, CastSpellProps_t* castSpellProps)
+{
+	if (caster) {
+		bool found = false;
+		bool effect = false;
+		if (castSpellProps && castSpellProps->targetUID != 0)
+		{
+			if (Entity* target = uidToEntity(castSpellProps->targetUID))
+			{
+				spawnMagicEffectParticles(target->x, target->y, target->z, 2341);
+
+				if (Stat* targetStats = target->getStats())
+				{
+					int targetLevel = target->getStats()->LVL;
+					int casterLevel = caster->getStats()->LVL;
+					double healthSubVal = std::min(static_cast<double>(target->getStats()->HP) / target->getStats()->MAXHP, 1.0);
+					double expGained = 0;
+					if ((targetLevel <= casterLevel - 5) && caster == target->monsterAllyGetPlayerLeader()) {
+						expGained = (targetLevel / 3.0) * healthSubVal * 100.0;
+						expGained *= static_cast<double>(targetLevel) / casterLevel;
+						effect = true;
+						caster->getStats()->EXP += static_cast<int>(expGained);
+						caster->getStats()->CHR -= 5;
+						caster->getStats()->setProficiency(PRO_LEADERSHIP, caster->getStats()->getProficiency(PRO_LEADERSHIP) - 5);
+						target->getStats()->HP = 0;
+						if (caster->behavior == &actPlayer)
+						{
+							if (auto h = ShopkeeperPlayerHostility.getPlayerHostility(caster->skill[2]))
+							{
+								ShopkeeperPlayerHostility.setWantedLevel(*h, ShopkeeperPlayerHostility_t::WantedLevel::WANTED_FOR_KILL, nullptr, true);
+								++h->numKills;
+							}
+						}
+					}
+
+					found = true;
+
+					if (!effect)
+					{
+						messagePlayerMonsterEvent(caster->isEntityPlayer(), makeColorRGB(255, 0, 0),
+							*targetStats, Language::get(2905), Language::get(2906), MSG_COMBAT);
+						playSoundEntity(caster, 163, 128);
+					}
+				}
+			}
+		}
+		if (!found)
+		{
+			messagePlayer(caster->isEntityPlayer(), MESSAGE_HINT, Language::get(6498));
+		}
+		spawnMagicEffectParticles(caster->x, caster->y, caster->z, 2341);
+		//playSoundEntity(caster, 167, 128);
+	}
+
+	return true;
 }

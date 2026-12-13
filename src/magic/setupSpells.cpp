@@ -502,6 +502,14 @@ void setupSpells()   ///TODO: Verify this function.
 	spellElement_slimeMetal.duration = 100;
 	strcpy(spellElement_slimeMetal.element_internal_name, "spell_element_slime_metal");
 
+	spellElementConstructor(&spellElement_powerWordKill);
+	//spellElement_powerWordKill.mana = 10;
+	//spellElement_powerWordKill.base_mana = 1;
+	//spellElement_powerWordKill.overload_multiplier = 1;
+	spellElement_powerWordKill.setDamage(0);
+	spellElement_powerWordKill.duration = 0;
+	strcpy(spellElement_powerWordKill.element_internal_name, "spell_element_power_word_kill");
+
 	spellConstructor(&spell_forcebolt, SPELL_FORCEBOLT);
 	strcpy(spell_forcebolt.spell_internal_name, "spell_forcebolt");
 	spell_forcebolt.difficulty = 0;
@@ -1453,6 +1461,25 @@ void setupSpells()   ///TODO: Verify this function.
 	node->size = sizeof(spellElement_t);
 	node->deconstructor = &spellElementDeconstructor;
 	element = (spellElement_t*)node->element;
+	element->node = node;
+
+	spellConstructor(&spell_power_word_kill, SPELL_POWER_WORD_KILL);
+	strcpy(spell_power_word_kill.spell_internal_name, "spell_power_word_kill");
+	spell_power_word_kill.difficulty = 180;
+	node = list_AddNodeLast(&spell_power_word_kill.elements);
+	node->element = copySpellElement(&spellElement_missile);
+	node->size = sizeof(spellElement_t);
+	node->deconstructor = &spellElementDeconstructor;
+	element = (spellElement_t*) node->element;
+	element->node = node; //Tell the element what list it resides in.
+	//Now for the second element.
+	element->elements.first = NULL;
+	element->elements.last = NULL;
+	node = list_AddNodeLast(&element->elements);
+	node->element = copySpellElement(&spellElement_powerWordKill);
+	node->size = sizeof(spellElement_t);
+	node->deconstructor = &spellElementDeconstructor;
+	element = (spellElement_t*) node->element;
 	element->node = node;
 
 	spell_t* spell = nullptr;
@@ -2978,6 +3005,18 @@ void setupSpells()   ///TODO: Verify this function.
 	spell->distance = 64.0;
 
 	spell = createSimpleSpell(
+		SPELL_TIME_STOP,
+		100, // difficulty
+		1, // mana
+		1, // base mana
+		1, // overload
+		0, // damage
+		1800, // duration (ticks; 36 s at TICKS_PER_SECOND 50 — fallback if items.json has no expanded entry)
+		"spell_time_stop");
+	spell->rangefinder = SpellRangefinderType::RANGEFINDER_TOUCH_FLOOR_TILE;
+	spell->distance = 64.0;
+
+	spell = createSimpleSpell(
 		SPELL_ETERNALS_GAZE,
 		100, // difficulty
 		1, // mana
@@ -3421,7 +3460,31 @@ void setupSpells()   ///TODO: Verify this function.
 		// elements
 		{ SPELL_ELEMENT_PROPULSION_MISSILE, SPELL_HOLY_BEAM }
 	);
-
+	spell = createSimpleSpell(
+		SPELL_DARK_SACRIFICE,
+		80, // difficulty
+		1,		// mana
+		1,		// base mana
+		1,		// overload
+		0,		// damage
+		50,	// duration
+		"spell_dark_sacrifice");
+	spell->rangefinder = SpellRangefinderType::RANGEFINDER_TOUCH;
+	spell->distance = 64.0;
+	spellElementConstructor(SPELL_POWER_WORD_KILL,
+		10,		// mana
+		1,		// base mana
+		1,		// overload
+		0,		// damage
+		100,	// duration
+		"spell_element_power_word_kill");
+	spell = spellConstructor(
+		SPELL_POWER_WORD_KILL,											// ID
+		180,														// difficulty
+		"spell_power_word_kill",											// internal name
+		// elements
+		{ SPELL_ELEMENT_PROPULSION_MISSILE, SPELL_POWER_WORD_KILL }
+	);
 	//static const int SPELL_LIGHTNING_NEXUS = 182;
 	//static const int SPELL_LIFT = 184;
 	//static const int SPELL_IGNITE = 186;

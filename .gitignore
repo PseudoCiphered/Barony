@@ -83,3 +83,6 @@ xcode/Barony/Barony.xcodeproj/xcuserdata/*
 *.ilk
 /VS.2015/x64
 *.sqlite-journal
+!src/Game Data/lang/item_names.json
+!src/Game Data/items/items.json
+!src/Game Data/items/item_tooltips.json

@@ -11,9 +11,11 @@
 
 #include "main.hpp"
 #include "editor.hpp"
+#include "editor_ui.hpp"
 #include "entity.hpp"
 #include "files.hpp"
 #include "player.hpp"
+#include <algorithm>
 
 button_t* butX;
 button_t* but_;
@@ -24,6 +26,9 @@ button_t* butPoint;
 button_t* butBrush;
 button_t* butSelect;
 button_t* butFill;
+button_t* butEraser;
+button_t* butRectangle;
+button_t* butEllipse;
 button_t* butFile;
 button_t* butNew;
 button_t* butOpen;
@@ -114,6 +119,11 @@ static void updateMapNames()
 		return;
 	}
 	std::sort(mapNames.begin(), mapNames.end());
+}
+
+void editorRefreshMapNames()
+{
+	updateMapNames();
 }
 
 static void updateModFolderNames()
@@ -248,13 +258,27 @@ void buttonIconify(button_t* my)
 
 void buttonTilePalette(button_t* my)
 {
-	tilepalette = 1;
+	if ( useModernEditorUI )
+	{
+		EditorUI::showTileDialog();
+	}
+	else
+	{
+		tilepalette = 1;
+	}
 }
 
 void buttonSprite(button_t* my)
 {
-	makeUndo();
-	spritepalette = 1;
+	if ( useModernEditorUI )
+	{
+		EditorUI::showSpriteDialog();
+	}
+	else
+	{
+		makeUndo();
+		spritepalette = 1;
+	}
 }
 
 void buttonPencil(button_t* my)
@@ -284,6 +308,24 @@ void buttonSelect(button_t* my)
 void buttonFill(button_t* my)
 {
 	selectedTool = 4;
+	selectedarea = false;
+}
+
+void buttonEraser(button_t* my)
+{
+	selectedTool = 5;
+	selectedarea = false;
+}
+
+void buttonRectangle(button_t* my)
+{
+	selectedTool = 6;
+	selectedarea = false;
+}
+
+void buttonEllipse(button_t* my)
+{
+	selectedTool = 7;
 	selectedarea = false;
 }
 
@@ -411,6 +453,14 @@ void buttonNew(button_t* my)
 	else
 	{
 		strcpy(mapflagtext[MAP_FLAG_DISABLELOOT], "[ ]");
+	}
+	if ( useModernEditorUI )
+	{
+		menuVisible = 0;
+		subwindow = 0;
+		newwindow = 1;
+		EditorUI::showNewMapDialog();
+		return;
 	}
 	cursorflash = ticks;
 	menuVisible = 0;
@@ -602,55 +652,12 @@ void buttonNewConfirm(button_t* my)
 
 void buttonOpen(button_t* my)
 {
-	button_t* button;
-	DIR* dir = NULL;
-	struct dirent* ent = NULL;
-	unsigned long c = 0;
-
-	inputstr = filename;
-	cursorflash = ticks;
-	menuVisible = 0;
-	subwindow = 1;
-	openwindow = 1;
-	slidery = 0;
-	selectedFile = 0;
-	subx1 = xres / 2 - 160;
-	subx2 = xres / 2 + 160;
-	suby1 = yres / 2 - 120;
-	suby2 = yres / 2 + 120;
-	strcpy(subtext, "Open file:");
-
-	button = newButton();
-	strcpy(button->label, " Open ");
-	button->x = subx2 - 64;
-	button->y = suby2 - 48;
-	button->sizex = 56;
-	button->sizey = 16;
-	button->action = &buttonOpenConfirm;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "Cancel");
-	button->x = subx2 - 64;
-	button->y = suby2 - 24;
-	button->sizex = 56;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "X");
-	button->x = subx2 - 16;
-	button->y = suby1;
-	button->sizex = 16;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
-
-	updateMapNames();
+    inputstr = filename;
+    cursorflash = ticks;
+    menuVisible = 0;
+    selectedFile = 0;
+    updateMapNames();
+    EditorUI::showOpenDialog();
 }
 
 void buttonSetSaveDirectoryFolder(button_t* my)
@@ -920,6 +927,11 @@ void buttonSave(button_t* my)
 
 void buttonSaveAs(button_t* my)
 {
+	if ( useModernEditorUI )
+	{
+		EditorUI::showSaveDialog();
+		return;
+	}
 	button_t* button;
 
 	cursorflash = ticks;
@@ -1174,7 +1186,12 @@ void buttonGrid(button_t* my)
 
 void button3DMode(button_t* my)
 {
-	mode3d = (mode3d == false);
+    const bool entering3D = !mode3d;
+    if (entering3D)
+    {
+        editorReset3DCamera();
+    }
+	mode3d = entering3D;
 }
 
 void buttonHoverText(button_t* my)
@@ -1309,45 +1326,11 @@ void buttonAttributes(button_t* my)
 		strcpy(mapflagtext[MAP_FLAG_DISABLELOOT], "[ ]");
 	}
 	
-	cursorflash = ticks;
-	menuVisible = 0;
-	subwindow = 1;
-	newwindow = 1;
-	subx1 = xres / 2 - 200;
-	subx2 = xres / 2 + 200;
-	suby1 = yres / 2 - 200;
-	suby2 = yres / 2 + 200;
-	strcpy(subtext, "Map properties:");
-
-	button = newButton();
-	strcpy(button->label, "  OK  ");
-	button->x = subx2 - 64;
-	button->y = suby2 - 48;
-	button->sizex = 56;
-	button->sizey = 16;
-	button->action = &buttonAttributesConfirm;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "Cancel");
-	button->x = subx2 - 64;
-	button->y = suby2 - 24;
-	button->sizex = 56;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "X");
-	button->x = subx2 - 16;
-	button->y = suby1;
-	button->sizex = 16;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
+    cursorflash = ticks;
+    menuVisible = 0;
+    subwindow = 0;
+    newwindow = 0;
+    EditorUI::showAttributesDialog();
 }
 
 void buttonAttributesConfirm(button_t* my)
@@ -1697,60 +1680,10 @@ void buttonEditorToolsHelp(button_t* my)
 
 void buttonEditorControls(button_t* my)
 {
-	button_t* button;
-
-	menuVisible = 0;
-	subwindow = 1;
-	newwindow = 16;
-	subx1 = xres / 2 - 250;
-	subx2 = xres / 2 + 250;
-	suby1 = yres / 2 - 210;
-	suby2 = yres / 2 + 210;
-
-	button = newButton();
-	strcpy(button->label, "OK");
-	button->sizex = 9 * 12 + 8;
-	button->x = xres / 2 - button->sizex - 4;
-	button->y = suby2 - 24;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "Next Page");
-	button->x = xres / 2 + 4;
-	button->y = suby2 - 24;
-	button->sizex = strlen(button->label) * 12 + 8;
-	button->sizey = 16;
-	button->action = &buttonEditorToolsHelp;
-	button->visible = 1;
-	button->focused = 1;
-
-	button = newButton();
-	strcpy(button->label, "X");
-	button->x = subx2 - 16;
-	button->y = suby1;
-	button->sizex = 16;
-	button->sizey = 16;
-	button->action = &buttonCloseSubwindow;
-	button->visible = 1;
-	button->focused = 1;
-}
-
-// Subwindows
-void buttonCloseSubwindow(button_t* my)
-{
-	int c;
-
-	// close window
-	selectedEntity[0] = NULL;
-	subwindow = 0;
-	newwindow = 0;
-	openwindow = 0;
-	savewindow = 0;
-	editproperty = 0;
-	strcpy(filename, oldfilename);
+    menuVisible = 0;
+    subwindow = 0;
+    newwindow = 0;
+    EditorUI::showHelpDialog();
 }
 
 void buttonOpenNextMap(button_t* my)
@@ -2560,6 +2493,20 @@ void buttonSpriteProperties(button_t* my)
 				suby1 = yres / 2 - 90;
 				suby2 = yres / 2 + 90;
 				strcpy(subtext, "Wind Properties:");
+				break;
+			case 34:
+				snprintf(spriteProperties[0], 2, "%d", static_cast<int>(selectedEntity[0]->onDeathTriggerInvertPower));
+				snprintf(spriteProperties[1], 3, "%d", static_cast<int>(selectedEntity[0]->onDeathTriggerRadius));
+				inputstr = spriteProperties[0];
+				cursorflash = ticks;
+				menuVisible = 0;
+				subwindow = 1;
+				newwindow = 38;
+				subx1 = xres / 2 - 170;
+				subx2 = xres / 2 + 170;
+				suby1 = yres / 2 - 90;
+				suby2 = yres / 2 + 90;
+				strcpy(subtext, "On Death Trigger Properties:");
 				break;
 			default:
 				strcpy(message, "No properties available for current sprite.");
@@ -3705,6 +3652,10 @@ void buttonSpritePropertiesConfirm(button_t* my)
 				break;
 			case 33:
 				selectedEntity[0]->skill[0] = (Sint32)atoi(spriteProperties[0]);
+				break;
+			case 34:
+				selectedEntity[0]->onDeathTriggerInvertPower = (Sint32)atoi(spriteProperties[0]);
+				selectedEntity[0]->onDeathTriggerRadius = (Sint32)atoi(spriteProperties[1]);
 				break;
 			default:
 				break;

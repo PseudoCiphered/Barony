@@ -30,6 +30,7 @@
 #include "classdescriptions.hpp"
 #include "ui/MainMenu.hpp"
 #include "interface/consolecommand.hpp"
+#include "tower.hpp"
 #ifdef USE_PLAYFAB
 #include "playfab.hpp"
 #endif
@@ -1622,8 +1623,15 @@ Entity* Player::Ghost_t::respawn()
 	if ( player.ghost.my )
 	{
 		player.ghost.setActive(false);
-		list_RemoveNode(player.ghost.my->mynode);
-		player.ghost.my = nullptr;
+		if ( multiplayer != CLIENT )
+		{
+			player.ghost.my->removeLightField();
+			list_RemoveNode(player.ghost.my->mynode);
+			player.ghost.my = nullptr;
+		}
+		// CLIENT: keep the (now inactive) ghost until the server's new player entity arrives.
+		// The server deletes the ghost on REZZ, and clientActions() removes it (with a tombstone)
+		// when the new head binds. Deleting it here lets late ENTU packets resurrect it.
 	}
 
 	if ( multiplayer != CLIENT )
@@ -1654,6 +1662,21 @@ Entity* Player::Ghost_t::respawn()
 		entity->flags[BLOCKSIGHT] = true;
 		players[player.playernum]->entity = entity;
 		stats[player.playernum]->HP = stats[player.playernum]->MAXHP / 2;
+		stats[player.playernum]->MP = stats[player.playernum]->MAXMP / 2;
+		stats[player.playernum]->HUNGER = 500;
+		for ( int c = 0; c < NUMEFFECTS; ++c )
+		{
+			if ( !(c == EFF_VAMPIRICAURA && stats[player.playernum]->EFFECTS_TIMERS[c] == -2)
+				&& c != EFF_WITHDRAWAL && c != EFF_SHAPESHIFT )
+			{
+				stats[player.playernum]->clearEffect(c);
+				stats[player.playernum]->EFFECTS_TIMERS[c] = 0;
+				stats[player.playernum]->EFFECTS_ACCRETION_TIME[c] = 0;
+			}
+		}
+		serverUpdatePlayerStats();
+		serverUpdateEffects(player.playernum);
+		serverUpdateHunger(player.playernum);
 		player.ghost.reset();
 		return entity;
 	}
@@ -1673,7 +1696,7 @@ Entity* Player::Ghost_t::respawn()
 		net_packet->address.port = net_server.port;
 		net_packet->len = 11;
 		sendPacketSafe(net_sock, -1, net_packet, 0);
-		player.ghost.reset();
+		// no ghost.reset() here: it would null ghost.my without deleting the entity
 	}
 	return nullptr;
 }

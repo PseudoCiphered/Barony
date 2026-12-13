@@ -592,6 +592,39 @@ int monsterCurve(int level)
 				return MOTH_SMALL;
 		}
 	}
+	else if ( !strncmp(map.name, "The Tower", 9) )     // blue ruins
+	{
+		switch ( map_rng.rand() % 10 )
+		{
+			case 0:
+				return GOBLIN;
+			case 1:
+				return SLIME;
+			case 2:
+				return KOBOLD;
+			case 3:
+				return INCUBUS;
+			case 4:
+				return GNOME;
+			case 5:
+				return SHADOW;
+			case 6:
+				return GREMLIN;
+			case 7:
+				return BUGBEAR;
+			case 8:
+				if ( map_rng.rand() % 10 > 0 )
+				{
+					return BUGBEAR;
+				}
+				else
+				{
+					return VAMPIRE;
+				}
+			case 9:
+				return DEMON;
+		}
+	}
 	return SKELETON; // basic monster
 }
 
@@ -1088,8 +1121,8 @@ bool loadSubRoomData(std::string fullMapPath, list_t* mapList)
 	}
 	if ( !verifyMapHash(fullMapPath.c_str(), checkMapHash) )
 	{
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		conductGameChallenges[CONDUCT_MODDED] = 0;
+		Mods::disableSteamAchievements = false;
 	}
 
 	// level is successfully loaded, add it to the pool
@@ -1271,8 +1304,8 @@ int generateDungeon(char* levelset, Uint32 seed, std::tuple<int, int, int, int> 
 		strcat(generationLog, ", (seed %lu)...\n");
 		printlog(generationLog, levelset, seed);
 
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		conductGameChallenges[CONDUCT_MODDED] = 0;
+		Mods::disableSteamAchievements = false;
 	}
 
 	int checkMapHash = -1;
@@ -1287,8 +1320,8 @@ int generateDungeon(char* levelset, Uint32 seed, std::tuple<int, int, int, int> 
 		}
 		if ( !verifyMapHash(fullMapPath.c_str(), checkMapHash) )
 		{
-			conductGameChallenges[CONDUCT_MODDED] = 1;
-			Mods::disableSteamAchievements = true;
+			conductGameChallenges[CONDUCT_MODDED] = 0;
+			Mods::disableSteamAchievements = false;
 		}
 	}
 
@@ -1524,8 +1557,8 @@ int generateDungeon(char* levelset, Uint32 seed, std::tuple<int, int, int, int> 
 			}
 			if (!verifyMapHash(fullMapPath.c_str(), checkMapHash))
 			{
-				conductGameChallenges[CONDUCT_MODDED] = 1;
-				Mods::disableSteamAchievements = true;
+				conductGameChallenges[CONDUCT_MODDED] = 0;
+				Mods::disableSteamAchievements = false;
 			}
 		}
 		else
@@ -1958,8 +1991,8 @@ int generateDungeon(char* levelset, Uint32 seed, std::tuple<int, int, int, int> 
 				}
 				if (!verifyMapHash(fullMapPath.c_str(), checkMapHash))
 				{
-					conductGameChallenges[CONDUCT_MODDED] = 1;
-					Mods::disableSteamAchievements = true;
+					conductGameChallenges[CONDUCT_MODDED] = 0;
+					Mods::disableSteamAchievements = false;
 				}
 
 				levelnum = 0;
@@ -7044,13 +7077,13 @@ void assignActions(map_t* map)
 	if ( monsterCurveCustomManager.curveExistsForCurrentMapName(map->name) )
 	{
 		customMonsterCurveExists = true;
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		conductGameChallenges[CONDUCT_MODDED] = 0;
+		Mods::disableSteamAchievements = false;
 	}
 	if ( gameplayCustomManager.inUse() )
 	{
-		conductGameChallenges[CONDUCT_MODDED] = 1;
-		Mods::disableSteamAchievements = true;
+		conductGameChallenges[CONDUCT_MODDED] = 0;
+		Mods::disableSteamAchievements = false;
 	}
 
 	int lastGeneratedItemType = -1;

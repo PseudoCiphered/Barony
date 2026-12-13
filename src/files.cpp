@@ -942,7 +942,7 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "labyrinth32e.lmp", 26968 },
 	{ "labyrinth_lockb00.lmp", 214460 },
 	{ "labyrinth_lockb00a.lmp", 30301 },
-	{ "labyrinth_lockb00b.lmp", 33105 },
+	{ "labyrinth_lockb00b.lmp", 54237 },
 	{ "labyrinth_lockb00c.lmp", 54237 },
 	{ "labyrinth_lockb00d.lmp", 54237 },
 	{ "labyrinth_lockb00e.lmp", 41517 },
@@ -973,7 +973,7 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "labyrinth_locks01.lmp", 31629 },
 	{ "labyrinth_locks01a.lmp", 3013 },
 	{ "labyrinth_locks01b.lmp", 781 },
-	{ "labyrinth_locks01c.lmp", 1207 },
+	{ "labyrinth_locks01c.lmp", 781 },
 	{ "labyrinth_locks01d.lmp", 2469 },
 	{ "labyrinth_locks01e.lmp", 2651 },
 	{ "labyrinthsecret.lmp", 73135 },
@@ -1494,11 +1494,11 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "ruins_locks00d.lmp", 764 },
 	{ "ruins_locks00e.lmp", 335 },
 	{ "ruins_locks01.lmp", 507264 },
-	{ "ruins_locks01a.lmp", 4613 },
-	{ "ruins_locks01b.lmp", 3245 },
-	{ "ruins_locks01c.lmp", 5355 },
-	{ "ruins_locks01d.lmp", 5355 },
-	{ "ruins_locks01e.lmp", 5355 },
+	{ "ruins_locks01a.lmp", 5360 },
+	{ "ruins_locks01b.lmp", 6936 },
+	{ "ruins_locks01c.lmp", 4618 },
+	{ "ruins_locks01d.lmp", 4618 },
+	{ "ruins_locks01e.lmp", 4618 },
 	{ "ruinssecret.lmp", 66694 },
 	{ "sanctum.lmp", 6476194 },
 	{ "shop-roomgen00.lmp", 11844 },
@@ -1776,11 +1776,11 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "swamp_locks00d.lmp", 6773 },
 	{ "swamp_locks00e.lmp", 8390 },
 	{ "swamp_locks01.lmp", 50531 },
-	{ "swamp_locks01a.lmp", 2809 },
-	{ "swamp_locks01b.lmp", 2809 },
-	{ "swamp_locks01c.lmp", 2809 },
-	{ "swamp_locks01d.lmp", 2809 },
-	{ "swamp_locks01e.lmp", 2809 },
+	{ "swamp_locks01a.lmp", 883 },
+	{ "swamp_locks01b.lmp", 883 },
+	{ "swamp_locks01c.lmp", 883 },
+	{ "swamp_locks01d.lmp", 883 },
+	{ "swamp_locks01e.lmp", 883 },
 	{ "swampsecret.lmp", 24027 },
 	{ "swamptolabyrinth.lmp", 213824 },
 	{ "temple.lmp", 7248698 },
@@ -1980,7 +1980,7 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "underworld30d.lmp", 49543 },
 	{ "underworld30e.lmp", 46600 },
 	{ "underworld_lockg00.lmp", 66751 },
-	{ "underworld_lockg00a.lmp", 3164 },
+	{ "underworld_lockg00a.lmp", 4372 },
 	{ "underworld_lockg00b.lmp", 3164 },
 	{ "underworld_lockg00c.lmp", 4743 },
 	{ "underworld_lockg00d.lmp", 4743 },
@@ -2002,9 +2002,11 @@ std::unordered_map<std::string, int> mapHashes = {
 	{ "underworld_locks01a.lmp", 2231 },
 	{ "underworld_locks01b.lmp", 2111 },
 	{ "underworld_locks01c.lmp", 2231 },
-	{ "underworld_locks01d.lmp", 2141 },
+	{ "underworld_locks01d.lmp", 2885 },
 	{ "underworld_locks01e.lmp", 2987 },
-	{ "warpzone.lmp", 3133088 }
+	{ "warpzone.lmp", 3133088 },
+	{ "test.lmp", -1},
+	{ "test00.lmp", -1}
 };
 
 const std::vector<std::string> officialLevelsTxtOrder =
@@ -2228,7 +2230,7 @@ SDL_Surface* loadImage(char const * const filename)
 
 	// load the new surface as a GL texture
 	allsurfaces[imgref] = newSurface;
-	allsurfaces[imgref]->userdata = (void *)((long int)imgref);
+	allsurfaces[imgref]->userdata = (void *)((intptr_t)imgref);
 	GL_CHECK_ERR(glLoadTexture(allsurfaces[imgref], imgref));
 
 	// free the translated surface
@@ -3064,6 +3066,10 @@ int loadMap(const char* filename2, map_t* destmap, list_t* entlist, list_t* crea
 				case 33:
 					fp->read(&entity->skill[0], sizeof(Sint32), 1);
 					break;
+				case 34:
+					fp->read(&entity->onDeathTriggerInvertPower, sizeof(Sint32), 1);
+					fp->read(&entity->onDeathTriggerRadius, sizeof(Sint32), 1);
+					break;
 				default:
 					break;
 			}
@@ -3579,6 +3585,10 @@ int saveMap(const char* filename2)
 					break;
 				case 33:
 					fp->write(&entity->skill[0], sizeof(Sint32), 1);
+					break;
+				case 34:
+					fp->read(&entity->onDeathTriggerInvertPower, sizeof(Sint32), 1);
+					fp->read(&entity->onDeathTriggerRadius, sizeof(Sint32), 1);
 					break;
 				default:
 					break;

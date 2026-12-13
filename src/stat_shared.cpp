@@ -16,6 +16,7 @@ See LICENSE for details.
 #include "entity.hpp"
 #include "items.hpp"
 #include "prng.hpp"
+#include "tower.hpp"
 
 // Constructor
 Stat::Stat(Sint32 sprite) :
@@ -262,6 +263,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->HUNGER = 900;
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_WEAPON] = 1;
+			
 			break;
 		case 48:
 		case (1000 + SPIDER):
@@ -285,6 +287,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->LVL = 5;
 			stats->GOLD = 0;
 			stats->HUNGER = 900;
+
 
 			break;
 		case 36:
@@ -332,6 +335,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->setProficiency(PRO_POLEARM, 25);
 			stats->setProficiency(PRO_RANGED, 100);
 			stats->setProficiency(PRO_SHIELD, 35);
+
 
 			break;
 		case 35:
@@ -398,6 +402,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 33; //Random Items
 
 
+
 			break;
 		case 27:
 		case (1000 + HUMAN):
@@ -456,6 +461,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			//stats->setProficiency(PRO_RANGED, 40);
 			stats->setProficiency(PRO_SHIELD, 35);
 
+
 			break;
 		case 84:
 		case (1000 + KOBOLD):
@@ -504,6 +510,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 80; //Ranged spellbook
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2 + ITEM_CHANCE] = 20; //Misc tools
+
+
 			break;
 		case 85:
 		case (1000 + SCARAB):
@@ -533,6 +541,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->setProficiency(PRO_SORCERY, 50);
 			stats->setProficiency(PRO_MYSTICISM, 50);
+
 
 			break;
 		case 86:
@@ -573,6 +582,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2 + ITEM_CHANCE] = 5; //Random second crystal item
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3 + ITEM_CHANCE] = 10; //Gem
+
+
 			break;
 		case 87:
 		case (1000 + INCUBUS):
@@ -624,6 +635,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2 + ITEM_CHANCE] = 20; // confusion potion
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3 + ITEM_CHANCE] = 50; // magicstaff
+
+
 
 			break;
 		case 88:
@@ -681,6 +694,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 10; // doublet
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2 + ITEM_CHANCE] = 25; // magicstaff
+
+
 			break;
 		case 89:
 		case (1000 + SHADOW):
@@ -724,6 +739,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 5; //Spooky mask
+
+
 			break;
 		case 90:
 		case (1000 + COCKATRICE):
@@ -765,6 +782,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3 + ITEM_CHANCE] = 20; // gemstones, qty 1-2
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_4] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_4 + ITEM_CHANCE] = 5; // spellbook
+
+
 			break;
 		case 91:
 		case (1000 + INSECTOID):
@@ -820,6 +839,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			//stats->EDITOR_ITEMS[ITEM_SLOT_INV_3 + ITEM_CHANCE] = 20; // gemstones, qty 1-2
 			//stats->EDITOR_ITEMS[ITEM_SLOT_INV_4] = 1;
 			//stats->EDITOR_ITEMS[ITEM_SLOT_INV_4 + ITEM_CHANCE] = 5; // spellbook
+
+
 			break;
 		case 92:
 		case (1000 + GOATMAN):
@@ -876,6 +897,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			//stats->setProficiency(PRO_SHIELD, 35);
 			stats->setProficiency(PRO_SORCERY, 60);
 			stats->setProficiency(PRO_MYSTICISM, 60);
+
+
 			break;
 		case 93:
 		case (1000 + AUTOMATON):
@@ -909,6 +932,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->setProficiency(PRO_RANGED, 60);
 			stats->setProficiency(PRO_POLEARM, 60);
 			stats->setProficiency(PRO_SHIELD, 60);
+
+
 			break;
 		case 94:
 		case (1000 + LICH_ICE):
@@ -937,6 +962,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->setProficiency(PRO_RANGED, 100);
 			stats->setProficiency(PRO_SORCERY, 100);
 			stats->setProficiency(PRO_MYSTICISM, 100);
+
+
 			break;
 		case 95:
 		case (1000 + LICH_FIRE):
@@ -965,6 +992,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->setProficiency(PRO_SWORD, 80);
 			stats->setProficiency(PRO_SORCERY, 100);
 			stats->setProficiency(PRO_MYSTICISM, 100);
+
 			break;
 		case 83:
 		case (1000 + SKELETON):
@@ -998,6 +1026,7 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_SHIELD] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_HELM] = 1;
 
+
 			break;
 
 		case 75:
@@ -1025,6 +1054,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 50; //Random Items
+
+
 			break;
 		case 76:
 		case (1000 + CREATURE_IMP):
@@ -1062,6 +1093,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 100; //Random Items
+
+
 			break;
 		case 77:
 		//case 37:
@@ -1112,6 +1145,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->LVL = 7;
 			stats->GOLD = 0;
 			stats->HUNGER = 900;
+
+
 			break;
 		case 79:
 		case 193:
@@ -1150,6 +1185,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EXP = 0;
 			stats->GOLD = 0;
 			stats->HUNGER = 900;
+
+
 			break;
 		case 80:
 		case (1000 + SUCCUBUS):
@@ -1177,6 +1214,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 10; //Magicstaff of charm monster.
+
+
 			break;
 		case 81:
 		case (1000 + RAT):
@@ -1203,6 +1242,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 25; //Random Items
+
+
 			break;
 		case 82:
 		case (1000 + GHOUL):
@@ -1233,6 +1274,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_2 + ITEM_CHANCE] = 10; //Random Items
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_3 + ITEM_CHANCE] = 25; //Random Items
+
+
 			break;
 		case (1000 + SENTRYBOT):
 		case (1000 + SPELLBOT):
@@ -1331,6 +1374,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 			stats->LVL = 1;
 			stats->GOLD = 0;
 			stats->RANDOM_GOLD = 0;
+
+
 			break;
 		case 189:
 		case (1000 + BUGBEAR):
@@ -1367,6 +1412,8 @@ void setDefaultMonsterStats(Stat* stats, int sprite)
 
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1] = 1;
 			stats->EDITOR_ITEMS[ITEM_SLOT_INV_1 + ITEM_CHANCE] = 33; //Random Items
+
+
 			break;
 		case 204:
 		case (1000 + DRYAD):

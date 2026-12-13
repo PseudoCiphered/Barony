@@ -3389,6 +3389,10 @@ void item_ScrollEnchantArmor(Item*& item, int player)
 			Sint32 goldSubtract = 0;
 			{
 				int goldCost = 75;
+				if (bypassCost) {
+					int goldCost = 0;
+				}
+
 				int bless = std::max(abs((int)armor->beatitude), 0);
 				if ( armor->beatitude > 0 )
 				{
@@ -6164,7 +6168,7 @@ void item_Spellbook(Item*& item, int player)
 				learned = addSpell(SPELL_COLD, player);
 				break;
 			case SPELLBOOK_FIREBALL:
-				learned = addSpell(SPELL_FIREBALL, player);
+				learned = addSpell(SPELL_DOMINATE, player, true);
 				break;
 			case SPELLBOOK_LIGHTNING:
 				learned = addSpell(SPELL_LIGHTNING, player);

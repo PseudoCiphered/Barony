@@ -6,6 +6,7 @@
 #include "../stat.hpp"
 #include "../game.hpp"
 #include "../interface/consolecommand.hpp"
+#include "ModCheatMenu.hpp"
 #include <deque>
 
 Frame::result_t doFrames();
