@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #===============================================================================
-#  barony.sh — Barony dependency installer, builder & verifier
+#  build.sh — Barony dependency installer, builder & verifier
 #-------------------------------------------------------------------------------
 #  Automates the full clean-room investigation procedure:
 #    * environment detection (OS, arch, RAM, disk, sudo, existing toolchain)
@@ -15,8 +15,8 @@
 #    * native Linux build and/or Windows x86-64 MinGW-w64 cross-build
 #    * artifact validation (ELF/PE, ldd closure, DLL bundling) + Wine check
 #
-#  Usage:  barony.sh <command> [options]
-#  See:    barony.sh --help
+#  Usage:  build.sh <command> [options]
+#  See:    build.sh --help
 #-------------------------------------------------------------------------------
 #  Reference environments: Fedora Linux 45 (Server) and Debian GNU/Linux 13.
 #  Evidence: /work/reports/BUILD_INVESTIGATION_REPORT.md (investigation VM).
