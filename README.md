@@ -177,6 +177,21 @@ As it stands, I have added a build script to fetch dependencies and build the pr
 
 My focus will be on DRM-free Linux builds rather than Windows, though I may provide pre-built binaries for both in the future.
 
+
+
+
+
+
+
+
+# Building
+
+Run the `build.sh` script at the root of the directory:
+```
+chmod +x build.sh
+./build.sh
+```
+
 ![Linux-CI_fmod_steam](https://github.com/TurningWheel/Barony/workflows/Linux-CI_fmod_steam/badge.svg) ![Linux-CI_fmod_steam_eos](https://github.com/TurningWheel/Barony/workflows/Linux-CI_fmod_steam_eos/badge.svg)
 
 # Update - 3rd October 2023
