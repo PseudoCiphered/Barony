@@ -1,3 +1,7 @@
+# Build Script
+
+Run `./build.sh` in the root directory. Follow the prompts to configure workspace and build. 
+
 # Dependencies
 You will need the following libraries to build Barony:
 
