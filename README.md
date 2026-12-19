@@ -121,7 +121,7 @@ This project is not currently easily cloned and compiled. It is heavily reliant 
 
 Automated dependency collection, installation, environment setup, and build scripts are planned.
 
-Currently, I offer no build instructions.
+Currently, the only build instructions I offer is the build.sh script, which can build on Fedora, Debian, and Ubuntu Linux. It tentatively supports mingw-64 windows compilation.
 
 I am also planning on using musl to make Linux builds statically linked, and fixing the janky MinGW-w64 Windows binary compilation. Static linking may be limited by compatibility with certain dependencies and system integrations, so completely self-contained builds are not guaranteed.
 
@@ -173,7 +173,7 @@ I will make a changelog, eventually, though it does not currently exist.
 
 This is an ongoing personal development project. Features will be added, changed, and removed according to my own interests and available development time.
 
-As it stands, this project is heavily reliant on my personal build environment, making it very difficult for someone else to independently clone and compile. I plan to improve this over time through dependency automation, build scripts, and better environment configuration, but it will take a while.
+As it stands, I have added a build script to fetch dependencies and build the project automatically, which should help to compile from source.
 
 My focus will be on DRM-free Linux builds rather than Windows, though I may provide pre-built binaries for both in the future.
 
